@@ -10,6 +10,7 @@ class Conditions(dict):
       force      (B, H)          line integral of an external force along every hyperedge (energy)
       chem_logc  (B, n_chem)     log concentrations of the chemostats
       edge       (B, H, F)       local descriptors of the hyperedges
+      site       (B, V, F)       local features of the sites, read by the virial coefficients of the excess free energy
     Any other key is kept and ignored by the chart (the inputs of other models on the same data)."""
 
     def __init__(s, *a, **kw):

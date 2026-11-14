@@ -67,9 +67,11 @@ def _cond(c):
 class NeuralChart(MasterEquation):
     """chemostats   the known standard free energies of the chemostats (one per chemostat), or None to learn them
     descriptors  the number of local descriptors per hyperedge in Conditions['edge']
+    site_descriptors  the number of local features per site in Conditions['site'], read by the virial coefficients (excess='virial')
     excess, material, closed_form, projection, reversible, mu0   the ablations: no G_theta, no g_theta, no NNLS start, no variable projection, A = 0, known internal mu0"""
 
-    def __init__(s, hypergraph, chemostats=None, descriptors=0, excess=True, material=True, closed_form=True, projection=True, reversible=False, mu0=None):
+    def __init__(s, hypergraph, chemostats=None, descriptors=0, excess=True, material=True, closed_form=True, projection=True, reversible=False, mu0=None,
+                 site_descriptors=0):
         old = torch.get_default_dtype()
         torch.set_default_dtype(torch.float64)
         try:
@@ -78,7 +80,7 @@ class NeuralChart(MasterEquation):
             nC = len(hg.meta.get('chemostats', []))
             known = None if chemostats is None or not nC else (np.eye(nC), np.asarray(chemostats, np.float64))
             kin = Mobility(feat.n_edge_sym, hg, material=material)
-            fe = FreeEnergy(hg, True, excess=excess)
+            fe = FreeEnergy(hg, True, excess=excess, site_features=site_descriptors if excess == 'virial' else 0)
             dr = Drive(hg, False, nC > 0, known)
             super().__init__(hg, fe, kin, dr, feat, dict(dt_max=None, theta0=THETA, theta1=THETA, max_sub=MAX_SUB_EVAL, t_tol=1e-9))
             s.register_buffer('dt', torch.tensor(float('nan')))
@@ -86,7 +88,7 @@ class NeuralChart(MasterEquation):
             torch.set_default_dtype(old)
         s.drive.s_A.requires_grad_(False)                # the external force is known
         s.args = dict(chemostats=chemostats, descriptors=descriptors, excess=excess, material=material, closed_form=closed_form, projection=projection,
-                      reversible=reversible, mu0=mu0)
+                      reversible=reversible, mu0=mu0, site_descriptors=site_descriptors)
         s.closed_form = closed_form
         s.projection = projection
         s.diagnostics = {}

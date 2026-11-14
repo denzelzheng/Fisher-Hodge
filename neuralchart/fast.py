@@ -217,6 +217,8 @@ class ChartKernel(Kernel):
         P = dict(Ea=Ea.to(dtype), Eb=Eb.to(dtype))
         if s.state:
             P.update(x=feats['edge_sym'].to(dtype))
+        if s.excess and ctx.get('virial') is not None:
+            P.update(virial=ctx['virial'].to(dtype))
         return P
 
     def rates(s, c, P):
@@ -227,7 +229,7 @@ class ChartKernel(Kernel):
             dk = s.model.kinetics.state_term(P['x'], c)
             la, lb = la + dk, lb + dk
         if s.excess:
-            pc = s.model.free_energy.correction(c, None)
+            pc = s.model.free_energy.correction(c, P)
             la, lb = la + s.ops.dot_p(pc), lb + s.ops.dot_m(pc)
         return torch.exp(la), torch.exp(lb)
 

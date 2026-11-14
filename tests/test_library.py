@@ -131,3 +131,46 @@ def test_the_projected_residual_reaches_both_networks():
     assert _projected_residual_backward(chart, Trajectories(c, cond, dt=dt).as_dict(), dt) > 0
     for ps in (chart.kinetics.net.parameters(), chart.free_energy.excess_parameters()):
         assert any(p.grad is not None and float(p.grad.abs().max()) > 0 for p in ps)
+
+
+def test_virial_coefficient_field(tmp_path):
+    """the second-virial excess free energy: B x from the packed coefficients equals the matrix form, a field of coefficients read from
+    Conditions['site'] changes the rates, and the fit, the fast rollout and the file round trip work with it"""
+    hg = network(diffusing=['X'], grid_n=2)
+    g = torch.Generator().manual_seed(1)
+    B = 5
+    chart = NeuralChart(hg, chemostats=[0.0, 0.0], excess='virial', site_descriptors=2)
+    fe = chart.free_energy
+    with torch.no_grad():
+        fe.B.copy_(torch.tensor([0.3, -0.2, 0.1], dtype=torch.float64))
+        fe.b3.weight.normal_(0, 0.3, generator=g)
+    x = torch.rand(B, hg.V, hg.n_species, generator=g, dtype=torch.float64)
+    assert torch.allclose(fe.virial_potential(x), x @ fe.virial_matrix(), atol=1e-12)
+    c = 0.3 + torch.rand(B, hg.M, generator=g, dtype=torch.float64)
+    logc = torch.zeros(B, 2, dtype=torch.float64)
+    site = torch.randn(B, hg.V, 2, generator=g, dtype=torch.float64)
+    plain, field = Conditions(chem_logc=logc), Conditions(chem_logc=logc, site=site)
+    a0, _ = chart.rates(c, plain)
+    a1, _ = chart.rates(c, field)
+    assert (a0 - a1).abs().max() > 1e-6
+    coef = fe.coefficients(chart.prepare(field)['feats'])
+    mu = fe.virial_potential(fe.density(c), coef)
+    M = torch.zeros(B, hg.V, 2, 2, dtype=torch.float64)
+    M[..., fe.iu[0], fe.iu[1]] = coef
+    M = M + M.transpose(-1, -2) - torch.diag_embed(torch.diagonal(M, dim1=-2, dim2=-1))
+    assert torch.allclose(mu, torch.einsum('bvi,bvij->bvj', fe.density(c), M), atol=1e-12)
+    assert (chart.entropy_production(c, field) >= 0).all()
+    steps = [c]
+    with torch.no_grad():
+        for _ in range(12):
+            steps.append(steps[-1] + 0.02 * chart(steps[-1], field))
+    traj = torch.stack(steps, 1)
+    new = NeuralChart(hg, chemostats=[0.0, 0.0], excess='virial', site_descriptors=2)
+    info = new.fit(Trajectories(traj, field, dt=0.02), iters=3, log=lambda *a: None)
+    assert info['train_steps_done'] == 3
+    R = new.rollout(c, field, 3)
+    assert R.shape == (B, 4, hg.M) and (R > 0).all()
+    p = tmp_path / 'virial.pt'
+    new.save(p)
+    back = NeuralChart.load(p)
+    assert torch.allclose(back.rollout(c, field, 3), R)

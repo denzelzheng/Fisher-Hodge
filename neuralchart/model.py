@@ -113,10 +113,12 @@ class FreeEnergy(nn.Module):
     Linear with q(z) = softplus(z)^2, which is quadratic in the tails, and a zero last layer (G = 0 at initialisation).  The
     gradient is written out, so it needs no second-order autograd.  excess='virial': G is the second virial form
     G(x) = x^T B x / 2 with one symmetric matrix B of NS (NS + 1) / 2 coefficients, zero at initialisation, so the excess
-    potential is B x.  learn_mu0=True adds standard potentials per species."""
+    potential is B x.  With site_features > 0 the coefficients are a field: B at a site is B_0 plus an MLP of the local
+    features of that site, Conditions['site'] (B, V, site_features), which may describe the medium or carry a code of the
+    system.  The field does not read the state.  learn_mu0=True adds standard potentials per species."""
     local_excess = True                                  # neuralchart.fast: the excess potential is site-local
 
-    def __init__(s, hg, learn_mu0=False, excess=False, hidden=32):
+    def __init__(s, hg, learn_mu0=False, excess=False, hidden=32, site_features=0):
         super().__init__()
         s.hg, s.NS, s.V = hg, hg.n_species, hg.V
         s.mu0 = nn.Parameter(torch.zeros(s.NS)) if learn_mu0 else None
@@ -127,6 +129,10 @@ class FreeEnergy(nn.Module):
             iu = torch.triu_indices(s.NS, s.NS)
             s.register_buffer('iu', iu, persistent=False)
             s.B = nn.Parameter(torch.zeros(iu.shape[1]))
+            s.site_features = int(site_features)
+            if s.site_features:
+                s.b1, s.b2, s.b3 = nn.Linear(s.site_features, hidden), nn.Linear(hidden, hidden), nn.Linear(hidden, iu.shape[1])
+                nn.init.zeros_(s.b3.weight); nn.init.zeros_(s.b3.bias)
         elif excess:
             s.l1, s.l2, s.l3 = nn.Linear(s.NS, hidden), nn.Linear(hidden, hidden), nn.Linear(hidden, 1)
             nn.init.zeros_(s.l3.weight); nn.init.zeros_(s.l3.bias)
@@ -138,8 +144,24 @@ class FreeEnergy(nn.Module):
     def excess_parameters(s):
         """the parameters of G_theta (empty without it)"""
         if s.virial:
-            return [s.B]
+            return [s.B] + ([p for l in (s.b1, s.b2, s.b3) for p in l.parameters()] if s.site_features else [])
         return [p for l in (s.l1, s.l2, s.l3) for p in l.parameters()] if s.excess else []
+
+    def coefficients(s, feats):
+        """the virial coefficients of a context: None when they are the constants B_0, else the field (B, V, n_coef)"""
+        site = feats['raw'].get('site') if s.virial and s.site_features and isinstance(feats.get('raw'), dict) else None
+        if site is None:
+            return None
+        h = Fn.silu(_linear(Fn.silu(_linear(site, s.b1)), s.b2))
+        return s.B.to(site.dtype) + _linear(h, s.b3)
+
+    def virial_potential(s, x, coef=None):
+        """B x at densities x (..., NS) for the coefficients coef (n_coef,) or a field broadcastable to x[..., :n_coef]"""
+        coef = s.B.to(x.dtype) if coef is None else coef.to(x.dtype)
+        i, j = s.iu[0], s.iu[1]
+        off = i != j
+        out = torch.zeros_like(x).index_add(-1, j, coef * x[..., i])
+        return out.index_add(-1, i[off], (coef * x[..., j])[..., off])
 
     def virial_matrix(s, dtype=None):
         """the symmetric matrix B of the virial form"""
@@ -189,6 +211,9 @@ class FreeEnergy(nn.Module):
         """the excess potential at the state c, (B, M)"""
         if not s.excess:
             return torch.zeros_like(c)
+        if s.virial:
+            coef = ctx.get('virial') if ctx is not None else None
+            return s.virial_potential(s.density(c), coef).transpose(1, 2).reshape(c.shape)
         return s.excess_potential(s.density(c)).transpose(1, 2).reshape(c.shape)
 
     def phi(s, c, ctx):
@@ -196,7 +221,13 @@ class FreeEnergy(nn.Module):
 
     def value(s, c, ctx):
         F = (c * (torch.log(c) - 1 + ctx['Ufull'])).sum(-1)
-        if s.excess:
+        if s.virial:
+            x = s.density(c)
+            g = 0.5 * (x * s.virial_potential(x, ctx.get('virial') if ctx is not None else None)).sum(-1)
+            if s.inv_v is not None:
+                g = g / s.inv_v.to(c.dtype)[None]
+            F = F + g.sum(-1)
+        elif s.excess:
             x = s.density(c)
             x0 = torch.zeros_like(x)
             g = (s.G(x) - s.G(x0))[..., 0] - (s.grad_G(x0) * x).sum(-1)
@@ -373,6 +404,8 @@ class MasterEquation(nn.Module):
             feats['T'] = torch.full_like(feats['T'], float(s.knobs['T']))
         ctx = Context(feats=feats)
         ctx['Ufull'] = s.free_energy.potential(feats)
+        if getattr(s.free_energy, 'virial', False):
+            ctx['virial'] = s.free_energy.coefficients(feats)
         ctx['k'] = s.kinetics.base(feats)
         ctx['A'] = s.drive(feats) * s.knobs['drive_scale']
         return ctx
