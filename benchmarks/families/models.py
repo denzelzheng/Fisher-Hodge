@@ -1,0 +1,230 @@
+"""The models of the family benchmark other than the functional chart: the same encoder with a Flux-GNN decoder, and the single-system fits.
+
+functional Flux-GNN   the set encoder of neuralchart.functional and the Flux-GNN of benchmarks.reaction_networks (neuralchart.baselines.FluxGNN),
+                      which reads the code z as hyperedge descriptors.  Both are trained across the training systems on the derivative
+                      residual of the context (Simpson rule, as the functional chart, but with no closed-form step: every rate comes from
+                      the network).
+chart, chart-virial   a NeuralChart fitted from scratch on the context of one system (NeuralChart.fit)
+crnn_mass_action      the CRNN of benchmarks.reaction_networks with mass action and a log rate table per hyperedge type, 4000 rollout steps
+"""
+import math
+import time
+
+import numpy as np
+import torch
+import torch.nn.functional as Fn
+
+from neuralchart import NeuralChart, fast
+from neuralchart.baselines import FluxGNN
+from neuralchart.chart import RTOL
+from neuralchart.data import Conditions, Trajectories
+from neuralchart.fit import rollout, train
+from neuralchart.functional import SetEncoder, _with_code, projected_residual, tokens, CONTEXT_SIZES
+from . import phosphorylation as P
+
+STEP = dict(dt_max=P.DT / 8, theta0=0.5, theta1=0.5, max_sub=2000, t_tol=1e-9)
+
+
+def flux_featurizer(hg, code_dim, dG_mean, dG_std):
+    """Flux-GNN inputs: per hyperedge the type one-hot, the z-scored drive, |dU| and the mean U along transport hyperedges, and the code z;
+    the oriented potential difference; per site the z-scored drive and U"""
+    ntyp = int(hg.meta['typ'].max()) + 1
+
+    def feat(F):
+        U, lc = F['U'], F['chem_logc']
+        B, dev, dt = U.shape[0], U.device, U.dtype
+        t = hg.on(dev, dt)
+        zg = ((lc[:, 0] - lc[:, 1]) - dG_mean) / dG_std
+        Uf = torch.cat([U, U, torch.zeros_like(U)], 1)
+        up, um = hg.dot(Uf, '+'), hg.dot(Uf, '-')
+        dU, Um = t['odd'] * (up - um), t['odd'] * 0.5 * (up + um)
+        z = F['site'][:, 0, :].to(dt)
+        cols = [Fn.one_hot(t['typ'], ntyp).to(dt).expand(B, hg.H, ntyp), zg[:, None, None].expand(B, hg.H, 1), dU.abs()[..., None],
+                Um[..., None], z[:, None, :].expand(B, hg.H, code_dim)]
+        return dict(U=torch.zeros(B, hg.V, dtype=dt, device=dev), node=dict(dG=zg[:, None].expand(B, hg.V), U=U),
+                    edge_sym=torch.cat(cols, -1), edge_ori=dU, force=None, raw=F)
+    feat.n_edge_sym = ntyp + 3 + code_dim
+    return feat
+
+
+class FluxSystem:
+    """a Flux-GNN with the code of one system"""
+
+    def __init__(s, gnn, z, dt, info=None):
+        s.gnn, s.z, s.dt, s.info = gnn, z, dt, info or {}
+
+    def conditions(s, cond):
+        return _with_code({k: v.float() if torch.is_tensor(v) and v.is_floating_point() else v for k, v in cond.items()}, s.z, s.gnn.hg.V)
+
+    @torch.no_grad()
+    def rollout(s, c0, cond, nsteps):
+        return rollout(s.gnn, s.conditions(cond), c0.float(), nsteps, s.dt)[0]
+
+    @torch.no_grad()
+    def rates(s, c, cond):
+        return s.gnn.rates(c.float(), s.conditions(cond))
+
+
+class FunctionalFluxGNN(torch.nn.Module):
+    """the set encoder and a Flux-GNN that reads the code, trained across systems on the derivative residual"""
+
+    def __init__(s, hg, code_dim=8, hidden=128, n_in=None, dG_mean=2.0, dG_std=0.6, c_scale=0.6):
+        super().__init__()
+        s.hg = hg
+        s.args = dict(code_dim=code_dim, hidden=hidden, n_in=n_in, dG_mean=dG_mean, dG_std=dG_std, c_scale=c_scale)
+        f = flux_featurizer(hg, code_dim, dG_mean, dG_std)
+        s.gnn = FluxGNN(hg, 1 + 2 + hg.n_species, f.n_edge_sym + 1, f, hidden=64, layers=3, rho_scale=c_scale, step=dict(STEP)).float()
+        s.encoder = SetEncoder(n_in, code_dim, hidden) if n_in else None
+        s.history = []
+
+    def free_energy_like(s):
+        """tokens() reads the densities through a free energy; a plain one of this hypergraph"""
+        from neuralchart.model import FreeEnergy
+        if not hasattr(s, '_fe'):
+            s._fe = FreeEnergy(s.hg)
+        return s._fe
+
+    def encode(s, tr, n_tokens=None, rng=None):
+        x = tokens(s.free_energy_like(), tr.c, tr.conditions, tr.dt)
+        if n_tokens is not None and n_tokens < len(x):
+            x = x[torch.as_tensor(rng.choice(len(x), n_tokens, replace=False), device=x.device)]
+        return s.encoder(x)
+
+    def fit(s, systems, steps=1500, batch=8, lr=1e-3, n_tokens=4096, seed=0, val=None, val_every=100, log=print):
+        rng = np.random.default_rng(seed)
+        torch.manual_seed(seed)
+        dev = systems[0].c.device
+        if s.encoder is None:
+            tr = systems[0]
+            s.args['n_in'] = tokens(s.free_energy_like(), tr.c[:1, :3], tr.conditions.take(slice(0, 1)), tr.dt).shape[-1]
+            s.encoder = SetEncoder(s.args['n_in'], s.args['code_dim'], s.args['hidden']).to(dev)
+            g = np.random.default_rng(0)
+            xs = []
+            for i in g.choice(len(systems), min(32, len(systems)), replace=False):
+                x = tokens(s.free_energy_like(), systems[i].c, systems[i].conditions, systems[i].dt)
+                xs.append(x[torch.as_tensor(g.choice(len(x), min(len(x), 8192), replace=False), device=dev)])
+            s.encoder.set_normalisation(torch.cat(xs))
+        params = list(s.encoder.parameters()) + list(s.gnn.parameters())
+        opt = torch.optim.Adam(params, lr=lr)
+        t0 = time.time()
+        hist, skipped = [], 0
+        for it in range(steps):
+            for g in opt.param_groups:
+                g['lr'] = 1e-2 * lr + (lr - 1e-2 * lr) * 0.5 * (1 + math.cos(math.pi * it / steps))
+            opt.zero_grad(set_to_none=True)
+            idx = rng.choice(len(systems), min(batch, len(systems)), replace=False)
+            losses = []
+            for i in idx:
+                tr = systems[i]
+                k = int(rng.choice([m for m in CONTEXT_SIZES if m <= tr.c.shape[0]]))
+                j = torch.as_tensor(np.sort(rng.choice(tr.c.shape[0], k, replace=False)), device=dev)
+                sub = Trajectories(tr.c[j], tr.conditions.take(j), dt=tr.dt)
+                z = s.encode(sub, n_tokens, rng)
+                loss = projected_residual(s.gnn, sub.c, _with_code(sub.conditions, z, s.hg.V), sub.dt)
+                if not torch.isfinite(loss):
+                    skipped += 1
+                    continue
+                (loss / len(idx)).backward()
+                losses.append(float(loss))
+            if not losses:
+                continue
+            gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
+            opt.step()
+            hist.append(float(np.mean(losses)))
+            if it % val_every == 0 or it == steps - 1:
+                msg = f'flux-gnn fit it {it:5d}: derivative residual {np.mean(hist[-val_every:]):.4e} gnorm {float(gn):.2e} skipped {skipped} t {time.time() - t0:.0f}s'
+                if val:
+                    v = s.validate(val)
+                    msg += f' | held-out {v:.4e}'
+                    s.history.append(dict(it=it, train=float(np.mean(hist[-val_every:])), val=v, t=time.time() - t0))
+                log(msg)
+        return dict(steps=len(hist), skipped=skipped, time_s=time.time() - t0, final=float(np.mean(hist[-100:])) if hist else None,
+                    curve=hist[::10], history=s.history)
+
+    @torch.no_grad()
+    def validate(s, systems):
+        out = [float(projected_residual(s.gnn, tr.c, _with_code(tr.conditions, s.encode(tr), s.hg.V), tr.dt)) for tr in systems]
+        return float(np.median(out))
+
+    def infer(s, tr):
+        t0 = time.time()
+        with torch.no_grad():
+            z = s.encode(tr).detach()
+        if not fast.is_fast(s.gnn):
+            fast.accelerate(s.gnn, control='sample_err', rtol=RTOL, precision='fp32', step=s.gnn.step)
+        s.gnn.step['max_sub'] = 4000
+        return FluxSystem(s.gnn, z, tr.dt, dict(infer_time_s=time.time() - t0))
+
+    def save(s, path):
+        torch.save(dict(args=s.args, state=s.state_dict(), history=s.history), path)
+
+    @classmethod
+    def load(cls, path, hg, map_location='cpu'):
+        d = torch.load(path, map_location=map_location, weights_only=False)
+        m = cls(hg, **d['args'])
+        m.load_state_dict(d['state'])
+        m.history = d.get('history', [])
+        return m
+
+
+# ------------------------------------------------------------------------------------------ single-system fits
+class ChartSystem:
+    """a NeuralChart fitted on one system"""
+
+    def __init__(s, chart, info=None):
+        s.chart, s.info = chart, info or {}
+
+    def rollout(s, c0, cond, nsteps):
+        return s.chart.rollout(c0, Conditions(cond), nsteps)
+
+    @torch.no_grad()
+    def rates(s, c, cond):
+        return s.chart.rates(c, Conditions(cond))
+
+    @torch.no_grad()
+    def excess_potential(s, c, cond):
+        return s.chart.excess_potential(c)
+
+    def virial_coefficients(s):
+        fe = s.chart.free_energy
+        return fe.B.detach().cpu() if fe.virial else None
+
+
+class CRNNSystem:
+    def __init__(s, model, dt, info=None):
+        s.model, s.dt, s.info = model, dt, info or {}
+
+    @torch.no_grad()
+    def rollout(s, c0, cond, nsteps):
+        return rollout(s.model, dict(cond), c0, nsteps, s.dt)[0]
+
+    @torch.no_grad()
+    def rates(s, c, cond):
+        return s.model.rates(c, dict(cond))
+
+
+def fit_single(kind, tr, n, chem_mu0, log=print, seed=0):
+    """fit one single-system model on the context tr (Trajectories); returns the system wrapper with info['time_s']"""
+    t0 = time.time()
+    dev = tr.c.device
+    if kind in ('chart', 'chart-virial'):
+        m = NeuralChart(P.hg_of(n), chemostats=chem_mu0, excess='virial' if kind == 'chart-virial' else True).to(dev)
+        info = m.fit(tr, seed=seed, log=log)
+        info = {k: v for k, v in info.items() if k in ('linear_fit', 'constants_only', 'train_time_s', 'final_train_loss', 'train_steps_done')}
+        info['varpro_steps'] = None
+        info['time_s'] = time.time() - t0
+        return ChartSystem(m, info)
+    if kind == 'crnn_mass_action':
+        from benchmarks.reaction_networks import config as RC
+        from benchmarks.reaction_networks.models import make_crnn, set_max_sub
+        RC.configure('phosphorylation_cycle')
+        torch.manual_seed(seed)
+        m = make_crnn(n, None, True).to(dev)
+        set_max_sub(m, RC.MAXSUB_TRAIN)
+        fast.accelerate(m, control='sample_err', rtol=RTOL, precision='fp32', step=RC.STEP)
+        info = train(m, tr.as_dict(), 4000, seed, tr.dt, batch=8, lr=1e-3, kmin=4, kmax=20, log=log)
+        set_max_sub(m, RC.MAXSUB_EVAL)
+        m.eval()
+        info['time_s'] = time.time() - t0
+        return CRNNSystem(m, tr.dt, info)
+    raise ValueError(kind)
