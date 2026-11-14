@@ -219,11 +219,19 @@ def fit_linear(model, data, dt, rule='simpson', floor=FLOOR, batch=16, log=print
             g = (2 * (G @ k) - 2 * h) / yy
             return res(k), U.T @ (np.where(free, k, 0.0) * g)
         opts = dict(maxiter=2000, ftol=1e-15, gtol=1e-12)
-        delta = scipy.optimize.minimize(f, delta, jac=True, method='L-BFGS-B', options=opts).x
-        low = lowest(delta)
-        if (delta[:nc] < low).any():
-            bounds = [(x, None) for x in low] + [(None, None)] * (U.shape[1] - nc)
-            delta = scipy.optimize.minimize(f, np.concatenate([np.maximum(delta[:nc], low), delta[nc:]]), jac=True, method='L-BFGS-B', bounds=bounds, options=opts).x
+
+        def solve(start):
+            """the minimum from one start, with the floor taken from the largest rate of the fit itself"""
+            d = scipy.optimize.minimize(f, start, jac=True, method='L-BFGS-B', options=opts).x
+            lo = lowest(d)
+            if (d[:nc] < lo).any():
+                bounds = [(x, None) for x in lo] + [(None, None)] * (U.shape[1] - nc)
+                d = scipy.optimize.minimize(f, np.concatenate([np.maximum(d[:nc], lo), d[nc:]]), jac=True, method='L-BFGS-B', bounds=bounds, options=opts).x
+            return f(d)[0], d, lo
+        # two starts, the weighted projection of the NNLS factors and the current parameters: where a step is close to irreversible the
+        # residual is flat along (omega -> 0, affinity -> infinity), and a start on that direction can end with a rate that puts the floor
+        # above the well-determined classes
+        _, delta, low = min((solve(delta), solve(np.zeros_like(delta))), key=lambda r: r[0])
         proj_err = float(np.abs(U[free] @ delta - tgt[free]).max())
     top = float(np.exp(low[0] + core[0])) / floor if nc and free.any() else 1.0
     k_eff = np.where(free, np.exp(U @ delta), 1.0)
