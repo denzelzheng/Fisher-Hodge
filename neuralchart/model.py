@@ -130,6 +130,7 @@ class FreeEnergy(nn.Module):
         if s.virial:
             iu = torch.triu_indices(s.NS, s.NS)
             s.register_buffer('iu', iu, persistent=False)
+            s.register_buffer('ioff', torch.nonzero(iu[0] != iu[1]).squeeze(1), persistent=False)   # integer index: no host sync
             s.B = nn.Parameter(torch.zeros(iu.shape[1]))
             if s.site_features:
                 s.b1, s.b2, s.b3 = nn.Linear(s.site_features, hidden), nn.Linear(hidden, hidden), nn.Linear(hidden, iu.shape[1])
@@ -159,10 +160,9 @@ class FreeEnergy(nn.Module):
     def virial_potential(s, x, coef=None):
         """B x at densities x (..., NS) for the coefficients coef (n_coef,) or a field broadcastable to x[..., :n_coef]"""
         coef = s.B.to(x.dtype) if coef is None else coef.to(x.dtype)
-        i, j = s.iu[0], s.iu[1]
-        off = i != j
+        i, j, off = s.iu[0], s.iu[1], s.ioff
         out = torch.zeros_like(x).index_add(-1, j, coef * x[..., i])
-        return out.index_add(-1, i[off], (coef * x[..., j])[..., off])
+        return out.index_add(-1, i[off], (coef * x[..., j]).index_select(-1, off))
 
     def virial_matrix(s, dtype=None):
         """the symmetric matrix B of the virial form"""
