@@ -80,21 +80,45 @@ def k_law(model, sd, hg, every=20):
 
 @torch.no_grad()
 def excess_law(model, sd, every=20):
-    """the learned excess potential against the true one on the reference states of a test set, overall and per species"""
+    """the learned excess potential against the true one on the reference states of a test set, overall and per species.  The
+    model's excess potential is read in the context of the test conditions, so a chart with site features sees the test media."""
     dev = next(iter(model.parameters())).device
     dt = next_dtype(model)
     fe = model.free_energy
+    ctx = model.prepare({k: v.to(dev).to(dt) for k, v in sd['drive'].items()})
+    mt = TR.drive_interaction(sd['drive'])
     L, Tt = [], []
     for t in range(0, sd['c'].shape[1], every):
         c = sd['c'][:, t].to(dev).to(dt)
-        L.append(fe.correction(c, None).double().cpu())
+        L.append(fe.correction(c, ctx).double().cpu())
         cd = c.double().cpu()
-        Tt.append(TR.pc_excess(cd) if C.interacting() else TR.lng_t(cd, TR.PHI) if C.nonideal() else torch.zeros_like(cd))
+        Tt.append(TR.pc_excess(cd, mt) if C.interacting() else TR.lng_t(cd, TR.PHI) if C.nonideal() else torch.zeros_like(cd))
     L, Tt = torch.cat(L), torch.cat(Tt)
     out = dict(all=_law(L.reshape(-1).numpy(), Tt.reshape(-1).numpy()))
     if C.is_pc():
         for name, a, b in zip(('X', 'Xp', 'E'), L.chunk(3, -1), Tt.chunk(3, -1)):
             out[name] = _law(a.reshape(-1).numpy(), b.reshape(-1).numpy())
+    return out
+
+
+@torch.no_grad()
+def virial_field(model, sd):
+    """the learned virial coefficient field against the true one at the sites of a test set (unseen media).  The coefficients are
+    packed over the upper triangle of the species (X, Xp, E): the true B_X,Xp(v) = CHI_XXP m(v), B_Xp,E(v) = CHI_XPE m(v), the
+    other four are 0.  Pearson r, RMSE and slope over all sites of all trajectories."""
+    fe = model.free_energy
+    dev = next(iter(model.parameters())).device
+    dt = next_dtype(model)
+    coef = fe.coefficients(model.prepare({k: v.to(dev).to(dt) for k, v in sd['drive'].items()})['feats'])
+    coef = (fe.B[None, None].expand(sd['c'].shape[0], model.hg.V, -1) if coef is None else coef).double().cpu()
+    m = TR.drive_interaction(sd['drive'])
+    iu = fe.iu.cpu()
+    names = ['X', 'Xp', 'E']
+    out = {}
+    for j in range(iu.shape[1]):
+        a, b = names[int(iu[0, j])], names[int(iu[1, j])]
+        true = TR.CHI_XXP * m if (a, b) == ('X', 'Xp') else TR.CHI_XPE * m if (a, b) == ('Xp', 'E') else torch.zeros_like(m)
+        out[f'{a}-{b}'] = _law(coef[..., j].reshape(-1).numpy(), true.reshape(-1).numpy())
     return out
 
 

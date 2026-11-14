@@ -14,6 +14,8 @@ Phosphorylation cycle (DT 0.05): train (48 x 100 steps), train_conditions (dG 1�
   strong_drive (dG 3–4), strong_potential (amplitude 1.2 and finer: wavenumbers up to 3 instead of 2), grid16.
 Heterogeneous phosphorylation cycle (phosphorylation_heterogeneous; DT 0.05): the sets of the phosphorylation cycle, every
   trajectory on its own random medium (truth.medium_map), so the test sets are on unseen media.
+Phosphorylation cycle with interactions set by the medium (phosphorylation_medium_interacting; DT 0.05): the sets of the
+  heterogeneous cycle, every trajectory on its own random medium, which sets the interaction strengths (truth.medium_interaction).
 Interacting and saturating phosphorylation cycles (phosphorylation_interacting, _saturating; DT 0.05): the sets of the
   phosphorylation cycle and high_concentration (16 x 200, training conditions, X and Xp at the start x 1.5, resp. x 3).
 MAPK cascade and crowded MAPK cascade (DT 0.1): train (48 x 20 steps), train_conditions (ATP 0.5–2), high_atp (3–5), low_atp (0.15–0.3),
@@ -127,10 +129,14 @@ def make_set_schlogl(name):
 def make_set_pc(name):
     count, nsteps, n, seed, kind = GEN_PC[name]
     rng = np.random.default_rng(seed + dict(phosphorylation_heterogeneous=700, phosphorylation_interacting=800,
-                                            phosphorylation_saturating=900).get(C.SYSTEM, 0))
+                                            phosphorylation_saturating=900, phosphorylation_medium_interacting=1000).get(C.SYSTEM, 0))
     out = dict(c=[], U=[], dG=[])
+    if C.medium():
+        out.update(edge=[], dsite=[])
     if C.hetero():
-        out.update(logm=[], edge=[], dsite=[])
+        out.update(logm=[])
+    if C.medium_interacting():
+        out.update(mfac=[])
     s = n // 8                                       # smooth fields scaled to the grid size
     for i in range(count):
         U = smooth_field(rng, n, 3 * s, 1.2) if kind == 'potential' else smooth_field(rng, n, 2 * s, 0.7)
@@ -140,14 +146,19 @@ def make_set_pc(name):
         if kind == 'conc':
             scale = 1.5 if C.interacting() else 3.0
             X0, Xp0 = scale * X0, scale * Xp0
-        logm = None
-        if C.hetero():
+        logm = mfac = None
+        if C.medium():
             hg = TR.hg_of(n)
             H = TR.medium_map(rng, n, smooth_field)
-            logm = TR.medium_log_factors(H, hg, n)
             site, edge = TR.medium_descriptors(H, hg, n)
-            out['logm'].append(logm); out['edge'].append(edge); out['dsite'].append(site)
-        out['c'].append(TR.solve_pc(n, U, dG, np.concatenate([X0, Xp0, E0]), nsteps, logm)); out['U'].append(U); out['dG'].append(dG)
+            out['edge'].append(edge); out['dsite'].append(site)
+            if C.hetero():
+                logm = TR.medium_log_factors(H, hg, n)
+                out['logm'].append(logm)
+            if C.medium_interacting():
+                mfac = TR.medium_interaction(H, n)
+                out['mfac'].append(mfac)
+        out['c'].append(TR.solve_pc(n, U, dG, np.concatenate([X0, Xp0, E0]), nsteps, logm, mfac)); out['U'].append(U); out['dG'].append(dG)
     d = {k: torch.tensor(np.array(v)) for k, v in out.items()}
     d['n'] = n
     return d
@@ -222,8 +233,10 @@ def load_set(name, device='cpu'):
         d['drive'] = dict(logc=d['logc'].double().to(device))
     elif C.is_pc():
         d['drive'] = dict(U=d['U'].double().to(device), dG=d['dG'].double().to(device))
-        if C.hetero():
-            d['drive'].update({k: d[k].double().to(device) for k in ('logm', 'edge', 'dsite')})
+        keys = (('logm',) if C.hetero() else ()) + (('edge', 'dsite') if C.medium() else ()) + (('mfac',) if C.medium_interacting() else ())
+        d['drive'].update({k: d[k].double().to(device) for k in keys})
+        if C.medium_interacting():
+            d['drive']['site'] = d['drive']['dsite']           # Conditions['site'], read by the excess free energy of the chart
     else:
         d['drive'] = dict(logab=d['logab'].double().to(device))
     d['drive'] = TR.conditions(d['drive'])

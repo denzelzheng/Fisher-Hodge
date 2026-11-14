@@ -1,7 +1,7 @@
 """Models of the reaction-network benchmarks other than the Neural Chart (neuralchart.NeuralChart): the oracle and the baselines.
 
 Baselines (inputs: the hyperedge type and the z-scored conditions; the phosphorylation networks add the potential and, on heterogeneous
-media, the local descriptors):
+media (phosphorylation_heterogeneous, phosphorylation_medium_interacting), the local descriptors):
   crnn_mass_action  CRNN with the chemostats as exact mass-action factors and a log rate table per hyperedge type
   crnn_features     CRNN whose forward / backward rate constants are an MLP of the hyperedge and condition features
   flux_gnn          Flux-GNN (neuralchart.baselines.FluxGNN)
@@ -38,19 +38,25 @@ def default_dtype(dt):
 
 # ------------------------------------------------------------------------------------------ the Neural Chart
 class TrueActivity(FreeEnergy):
-    """the oracle of the crowded models: mu = log x + mu0 + the excess potential of the generator"""
+    """the oracle of the crowded models: mu = log x + mu0 + the excess potential of the generator.  With interactions set by the
+    medium the oracle's context carries the true factor m per site as its site feature (see oracle)."""
     local_excess = True
 
     @property
     def c_dependent(s):
         return True
 
+    @staticmethod
+    def _m(ctx):
+        site = ctx.get('site') if ctx is not None else None
+        return None if site is None else site[..., 0]
+
     def correction(s, c, ctx):
-        return TR.pc_excess(c) if C.is_pc() else TR.lng_t(c, TR.PHI)
+        return TR.pc_excess(c, s._m(ctx)) if C.is_pc() else TR.lng_t(c, TR.PHI)
 
     def value(s, c, ctx):
         if C.is_pc():
-            return super().value(c, ctx) + TR.pc_excess_G(c)
+            return super().value(c, ctx) + TR.pc_excess_G(c, s._m(ctx))
         G = (-c - torch.log1p(-TR.PHI * c) / TR.PHI).sum(-1)               # int_0^x ln gamma
         return super().value(c, ctx) + G
 
@@ -137,6 +143,16 @@ def oracle(n):
     m = set_true(NeuralChart(TR.hg_of(n), excess=False, material=False))
     if C.nonideal() or C.interacting():
         m.free_energy.__class__ = TrueActivity
+    if C.medium_interacting():                     # the true factor of the interaction strengths as the oracle's site feature
+        m.free_energy.site_features = 1
+        base = m.featurizer
+
+        def feat(drive):
+            f = base(drive)
+            f['raw'] = dict(f['raw'], site=drive['mfac'][..., None])
+            return f
+        feat.n_edge_sym = base.n_edge_sym
+        m.featurizer = feat
     if C.hetero() or C.saturating() or C.crowded():
         m.kinetics.__class__ = TrueMediumMobility
     m.dt.fill_(C.DT)
@@ -162,7 +178,7 @@ def n_cond():
 
 def n_desc():
     """local descriptors per site and per hyperedge given to the baselines that can take them"""
-    return 3 if C.hetero() else 0
+    return 3 if C.medium() else 0
 
 
 def edge_potential(hg, drive):
@@ -193,7 +209,7 @@ def bb_featurizer(hg, norm):
             cols += [dU.abs()[..., None], Um[..., None]]
             node['U'] = F['U']
             ori = dU
-        if C.hetero():
+        if C.medium():
             cols.append(F['edge'])
             node.update({f'd{i}': F['dsite'][..., i] for i in range(n_desc())})
         sym = torch.cat(cols, -1)

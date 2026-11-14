@@ -42,6 +42,7 @@ VARIANTS = {
     'chart-const-k': dict(material=False),
     'chart-no-excess': dict(excess=False),
     'chart-virial': dict(excess='virial'),
+    'chart-no-site-features': dict(site_descriptors=0),
     'chart-zero-init': dict(closed_form=False),
     'chart-no-projection': dict(projection=False),
     'chart-reversible': dict(reversible=True),
@@ -55,6 +56,7 @@ ABLATIONS = {
     'chart-no-projection': 'the variable projection between the NNLS and the rollouts',
     'chart-reversible': 'the drive: A = 0, so the model is reversible',
     'chart-no-excess': 'the excess free energy G_theta',
+    'chart-no-site-features': 'the site features of the excess free energy: G_theta reads only the local densities',
     'chart-learned-chem-mu0': 'the known standard free energies of the chemostats: they are learned',
     'flux_gnn': 'the chart: a graph network gives the one-way rates, with no chemical potential, force or symmetric mobility',
 }

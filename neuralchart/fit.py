@@ -474,11 +474,12 @@ def chart_summary(model, tr, every=5, batch=16):
     lg, gm = torch.zeros(fe.NS, dtype=torch.float64), 0.0
     for s0 in range(0, B, batch):
         idx = torch.arange(s0, min(B, s0 + batch), device=C.device)
-        feats = model.prepare(_take(tr['drive'], idx))['feats']
+        ctx = model.prepare(_take(tr['drive'], idx))
+        feats = ctx['feats']
         for t in range(T):
             c = C[idx, t]
             if fe.c_dependent:
-                lg = torch.maximum(lg, fe.correction(c, None).abs().view(len(idx), fe.NS, fe.V).amax((0, 2)).double().cpu())
+                lg = torch.maximum(lg, fe.correction(c, ctx).abs().view(len(idx), fe.NS, fe.V).amax((0, 2)).double().cpu())
             if kin.net is not None:
                 gm = max(gm, float(kin.state_term(feats['edge_sym'], c).abs().max()))
     return dict(max_abs_grad_G_species=lg.tolist(), max_abs_grad_G=float(lg.max()), max_abs_g=gm,

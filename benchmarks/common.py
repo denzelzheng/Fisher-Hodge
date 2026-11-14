@@ -19,6 +19,8 @@ LABELS = {
     'chart-no-projection': 'Neural Chart, no variable projection',
     'chart-reversible': 'Neural Chart, reversible (no drive)',
     'chart-no-excess': 'Neural Chart, no excess free energy',
+    'chart-virial': 'Neural Chart, virial excess free energy',
+    'chart-no-site-features': 'Neural Chart, excess free energy without site features',
     'chart-learned-chem-mu0': 'Neural Chart, learned chemostat standard free energies',
     'oracle': 'Oracle (true rates in the Neural Chart class)',
     'oracle-no-crowding': 'Oracle without crowding',
@@ -33,7 +35,7 @@ LABELS = {
     'persistence': 'Persistence (u(t) = u(0))',
 }
 # models with their own edge (hyperedge) flux: the local-detailed-balance and entropy columns apply to them
-OWN_FLUX = ('chart', 'chart-const-k', 'chart-given-mu0', 'chart-zero-init', 'chart-no-projection', 'chart-reversible', 'chart-no-excess', 'chart-learned-chem-mu0', 'oracle', 'oracle-no-crowding', 'ude', 'flux_gnn',
+OWN_FLUX = ('chart', 'chart-virial', 'chart-no-site-features', 'chart-const-k', 'chart-given-mu0', 'chart-zero-init', 'chart-no-projection', 'chart-reversible', 'chart-no-excess', 'chart-learned-chem-mu0', 'oracle', 'oracle-no-crowding', 'ude', 'flux_gnn',
             'crnn_mass_action', 'crnn_features')
 
 

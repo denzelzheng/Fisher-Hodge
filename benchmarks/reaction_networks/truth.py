@@ -25,6 +25,13 @@ Interacting phosphorylation cycle (phosphorylation_interacting): the same networ
 y = log c + dG_true, with the regular-solution excess free energy per site G_true = CHI_XXP c_X c_Xp + CHI_XPE c_Xp c_E, one
 attractive and one repulsive cross term: dG_X = CHI_XXP c_Xp, dG_Xp = CHI_XXP c_X + CHI_XPE c_E, dG_E = CHI_XPE c_Xp.
 
+Phosphorylation cycle with interactions set by the medium (phosphorylation_medium_interacting): the excess free energy of the
+interacting cycle with strengths that vary over a hidden medium drawn as on the heterogeneous benchmark (medium_map),
+    G_true(v) = m(v) (CHI_XXP c_X c_Xp + CHI_XPE c_Xp c_E),   m(v) = mean over the pixels of the cell of 1 + tanh(1.5 H),
+so m lies in (0, 2) with mean near 1 (medium_interaction).  The rate constants are those of the phosphorylation cycle,
+with no factor of the medium, so the medium acts only through the excess free energy.  The models see the 3 site and
+hyperedge descriptors of medium_descriptors, never H or m.
+
 Saturating phosphorylation cycle (phosphorylation_saturating): the same network with the symmetric rate constant of R1 at site v
 multiplied by 1 / (1 + (c_X + c_Xp + c_E) / K_SAT); it does not read the conditions.
 
@@ -95,15 +102,24 @@ def n_channels():
 CHI_XXP, CHI_XPE, K_SAT = -0.15, 0.15, 2.0
 
 
-def pc_excess(c):
-    """interacting phosphorylation cycle: the true excess potential at the states c (..., 3 V)"""
+def pc_excess(c, m=None):
+    """interacting phosphorylation cycle: the true excess potential at the states c (..., 3 V); m (..., V): the factor of
+    the interaction strengths per site (None: 1)"""
     x, xp, e = c.chunk(3, -1)
-    return torch.cat([CHI_XXP * xp, CHI_XXP * x + CHI_XPE * e, CHI_XPE * xp], -1)
+    m = 1.0 if m is None else torch.as_tensor(m).to(c)
+    return torch.cat([m * CHI_XXP * xp, m * (CHI_XXP * x + CHI_XPE * e), m * CHI_XPE * xp], -1)
 
 
-def pc_excess_G(c):
+def pc_excess_G(c, m=None):
     x, xp, e = c.chunk(3, -1)
-    return (CHI_XXP * x * xp + CHI_XPE * xp * e).sum(-1)
+    m = 1.0 if m is None else torch.as_tensor(m).to(c)
+    return (m * (CHI_XXP * x * xp + CHI_XPE * xp * e)).sum(-1)
+
+
+def drive_interaction(drive):
+    """the factor m of the interaction strengths per site carried by the conditions (hidden from the models), or None"""
+    m = drive.get('mfac') if isinstance(drive, dict) else None
+    return None if m is None else m.double().cpu()
 
 
 def pc_state_logk(hg, c):
@@ -314,7 +330,7 @@ def true_rates(hg, drive, c, ideal=False):
         la, lb = pc_log_constants(hg, drive)
         c = c.double().cpu()
         if not ideal and C.interacting():
-            y = torch.log(c) + pc_excess(c)
+            y = torch.log(c) + pc_excess(c, drive_interaction(drive))
             return torch.exp(la + hg.dot(y, '+')), torch.exp(lb + hg.dot(y, '-'))
         if not ideal and C.saturating():
             dk = pc_state_logk(hg, c)
@@ -425,6 +441,11 @@ def medium_log_factors(H, hg, n):
     return out
 
 
+def medium_interaction(H, n):
+    """the factor m(v) of the interaction strengths per site (V,): the mean over the pixels of the cell of 1 + tanh(1.5 H)"""
+    return _cell_mean(1.0 + np.tanh(1.5 * H), n)
+
+
 def medium_descriptors(H, hg, n):
     """what the models see of the medium.  Per site (V, 3): mean of H in the cell m, its standard deviation s in the
     cell, the mean of m over the 4 neighbours.  Per hyperedge (H, 3): the site values on a reaction; on a transport
@@ -444,7 +465,7 @@ def medium_descriptors(H, hg, n):
     return site, edge
 
 
-def solve_pc(n, U, dG, c0, nsteps, logm=None):
+def solve_pc(n, U, dG, c0, nsteps, logm=None, mfac=None):
     from scipy.integrate import solve_ivp
     hg = hg_of(n)
     la, lb = pc_log_constants(hg, dict(U=torch.as_tensor(U)[None], dG=torch.tensor([dG]),
@@ -459,7 +480,7 @@ def solve_pc(n, U, dG, c0, nsteps, logm=None):
         L = np.log(np.maximum(x, 1e-300))
         fac = 1.0
         if C.interacting():
-            L = L + pc_excess(torch.as_tensor(x)).numpy()
+            L = L + pc_excess(torch.as_tensor(x), None if mfac is None else torch.as_tensor(mfac)).numpy()
         elif C.saturating():
             xv, xp, e = np.split(x, 3)
             fac = np.ones(hg.H)

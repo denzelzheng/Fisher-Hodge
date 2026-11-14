@@ -7,6 +7,10 @@ from ..common import RESULTS, LABELS, OWN_FLUX, excess_table, fmt, write_table
 from . import config as C
 
 MAIN = ['chart', 'chart-given-mu0', 'flux_gnn', 'crnn_mass_action', 'crnn_features', 'ude', 'fno', 'bsms', 'generic_fno', 'persistence']
+# interactions set by the medium: the chart variants that differ in how the excess free energy reads the site descriptors
+MAIN_MEDIUM = ['chart', 'chart-virial', 'chart-no-site-features', 'chart-no-excess', 'crnn_mass_action', 'crnn_features', 'ude', 'fno', 'bsms',
+               'generic_fno', 'persistence']
+CHARTS_MEDIUM = ['chart', 'chart-virial', 'chart-no-site-features']
 ABLATIONS = ['chart', 'chart-given-mu0', 'chart-learned-chem-mu0', 'chart-const-k', 'chart-no-excess', 'chart-zero-init', 'chart-no-projection', 'chart-reversible', 'flux_gnn']
 
 
@@ -109,6 +113,17 @@ def excess_law_table(R, models, stem):
     return write_table(stem, ['Method', 'test set', 'species', 'Pearson r', 'RMSE', 'slope, learned against true', 'standard deviation of the true excess potential'], rows)
 
 
+def virial_field_table(R, stem, model='chart-virial'):
+    """the learned virial coefficient field against the true one at the sites of the unseen media, per test set and coefficient"""
+    rows = []
+    S = (R.get(model) or {}).get('sets', {})
+    for s, lab in _cols():
+        for pair, g in ((S.get(s) or {}).get('virial_field') or {}).items():
+            rows.append([LABELS[model], lab, pair, g['pearson'], g['rmse'], g['slope'], g['std_true']])
+    return write_table(stem, ['Method', 'test set', 'coefficient', 'Pearson r over sites', 'RMSE', 'slope, learned against true',
+                              'standard deviation of the true coefficient'], rows)
+
+
 def mapk_table(R, models, stem):
     cols = _cols()
     rows = []
@@ -144,6 +159,16 @@ def make_tables(runs=None):
         R, out = load_runs(os.path.join(RESULTS, C.SYSTEM, 'runs')), os.path.join(RESULTS, C.SYSTEM)
     else:
         R, out = load_runs(runs), os.path.join(runs, 'tables')
+    if C.medium_interacting():
+        main_table(R, MAIN_MEDIUM, os.path.join(out, 'main'))
+        physics_table(R, MAIN_MEDIUM, os.path.join(out, 'physics'))
+        readout_table(R, MAIN_MEDIUM[:-1], os.path.join(out, 'thermodynamic_readouts'))
+        excess_table(R, CHARTS_MEDIUM + ['chart-no-excess'], os.path.join(out, 'excess'))
+        k_law_table(R, CHARTS_MEDIUM + ['chart-no-excess'], os.path.join(out, 'law'))
+        excess_law_table(R, CHARTS_MEDIUM, os.path.join(out, 'excess_law'))
+        virial_field_table(R, os.path.join(out, 'virial_field'))
+        print(open(os.path.join(out, 'main.md')).read())
+        return
     main_table(R, MAIN, os.path.join(out, 'main'))
     physics_table(R, MAIN, os.path.join(out, 'physics'))
     main_table(R, ABLATIONS, os.path.join(out, 'ablations'))

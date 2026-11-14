@@ -13,7 +13,7 @@ from ..common import check_gpu
 from . import config as C
 from . import truth as TR
 from .data import generate, load_set, train_norm
-from .evaluate import err_channels, excess_law, k_law, lngamma_metrics, maxwell_equal_area, front_speed, zero_cross
+from .evaluate import err_channels, excess_law, k_law, lngamma_metrics, maxwell_equal_area, front_speed, virial_field, zero_cross
 from .models import FLOAT_MODELS, UDE, accelerate, build_baseline, known_chem_mu0, known_mu0, next_dtype, oracle, rebind, set_max_sub, true_log_k
 from .fitters import run_bsms, run_generic_fno
 
@@ -25,7 +25,8 @@ class Task:
         s.name = name
         C.configure(name, data)
         s.dt, s.t_steps, s.n_train = C.DT, C.T_STEPS, C.N_TRAIN
-        s.n_descriptors = 3 if C.hetero() else 0
+        s.n_descriptors = 3 if C.medium() else 0
+        s.n_site_descriptors = 3 if C.medium_interacting() else 0
         C.FAST = dict(control='sample_err', rtol=RTOL, precision='fp32', graphs=True)
 
     def sets(s):
@@ -158,6 +159,8 @@ class Task:
             if C.is_pc() or C.is_mapk():
                 m['k_law'] = k_law(model, sd, hg)
             m['excess_law'] = excess_law(model, sd)
+            if C.medium_interacting() and getattr(model.free_energy, 'virial', False):
+                m['virial_field'] = virial_field(model, sd)
         if 'planar' in str(sd.get('name', '')) or (C.SYSTEM == 'schlogl' and R.shape[0] == 13):   # the front set
             bb = lab['logab'][:, 1].exp().numpy()
             vm, vt = front_speed(R.numpy(), bb, n), front_speed(Yc.numpy(), bb, n)

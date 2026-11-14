@@ -35,6 +35,7 @@ TASKS = {
     'phosphorylation_cycle': 'reaction_networks',
     'phosphorylation_heterogeneous': 'reaction_networks',
     'phosphorylation_interacting': 'reaction_networks',
+    'phosphorylation_medium_interacting': 'reaction_networks',
     'phosphorylation_saturating': 'reaction_networks',
     'mapk_cascade': 'reaction_networks',
     'mapk_crowded': 'reaction_networks',
@@ -54,7 +55,7 @@ def get_task(name, data=None):
 
 def build_chart(task, name):
     """the Neural Chart variant `name` of a task: the same constructor, the inputs of the task, one override"""
-    kw = dict(chemostats=task.chemostats(), descriptors=task.n_descriptors)
+    kw = dict(chemostats=task.chemostats(), descriptors=task.n_descriptors, site_descriptors=getattr(task, 'n_site_descriptors', 0))
     kw.update(VARIANTS[name])
     if kw.get('mu0') == 'known':
         kw['mu0'] = task.known_mu0()
