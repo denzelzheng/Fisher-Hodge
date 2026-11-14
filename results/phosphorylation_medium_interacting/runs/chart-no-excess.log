@@ -1,0 +1,28 @@
+phosphorylation_medium_interacting chart-no-excess: params 4936 iters 500
+fit_linear: 6 classes (6 seen, 0 factors at zero, 0 log rates at the floor), 7 parameters, rank 5; relative derivative residual 3.179e+02 -> 5.476e-01 (NNLS) -> 6.040e-01 (theta, projection error 5.1e+00); 0.6s
+varpro: residual 5.2591e-01, quadrature error 2.6155e-02 at the closed-form optimum
+varpro it    0: projected derivative residual 6.0396e-01 t 3s
+varpro it   50: projected derivative residual 3.1332e-01 t 28s
+varpro it  100: projected derivative residual 2.0988e-01 t 53s
+varpro it  150: projected derivative residual 1.7362e-01 t 78s
+varpro it  200: projected derivative residual 1.4564e-01 t 103s
+varpro it  250: projected derivative residual 1.2087e-01 t 128s
+varpro it  300: projected derivative residual 9.9796e-02 t 153s
+varpro it  350: projected derivative residual 8.5174e-02 t 179s
+varpro it  400: projected derivative residual 7.7926e-02 t 206s
+varpro it  450: projected derivative residual 7.4192e-02 t 233s
+fit_linear: 6 classes (6 seen, 0 factors at zero, 0 log rates at the floor), 7 parameters, rank 5; relative derivative residual 7.187e-02 -> 7.187e-02 (NNLS) -> 7.187e-02 (theta, projection error 5.3e-02); 0.3s
+varpro: 500 steps, projected derivative residual 6.0396e-01 -> 7.1873e-02, 261s
+fit design: rank 5 of 7 linear parameters over 6 classes; 0 factors at zero, 0 log rates at the floor
+it     0 loss 6.7342e-04 gnorm 8.54e-04 K 11 substeps/DT 8.0 (max 8) lr 1.00e-03 p 0.000 skipped 0 t 0s | capped DT 0
+it   100 loss 5.4102e-04 gnorm 2.11e-03 K 19 substeps/DT 8.0 (max 24) lr 9.05e-04 p 0.200 skipped 0 t 15s | capped DT 0
+it   200 loss 5.9772e-04 gnorm 1.46e-03 K 10 substeps/DT 8.0 (max 17) lr 6.58e-04 p 0.400 skipped 0 t 34s | capped DT 0
+it   300 loss 5.3613e-04 gnorm 1.23e-03 K 11 substeps/DT 8.0 (max 22) lr 3.52e-04 p 0.600 skipped 0 t 53s | capped DT 0
+it   400 loss 4.6200e-04 gnorm 4.84e-04 K 10 substeps/DT 8.0 (max 22) lr 1.05e-04 p 0.800 skipped 0 t 69s | capped DT 0
+it   499 loss 4.7564e-04 gnorm 2.43e-04 K 4 substeps/DT 8.0 (max 17) lr 1.00e-05 p 0.998 skipped 0 t 86s | capped DT 0
+training ended: 500 steps, 86s, truncated by the budget: False
+[train_conditions] T 0.07324 10T 0.1409 | blown 0 negative trajectories 0 | LDB violations 0.173 sigma<0 0 | substeps/DT 8.1 capped 0 1s
+[strong_drive] T 0.0763 10T 0.08617 | blown 0 negative trajectories 0 | LDB violations 0.169 sigma<0 0 | substeps/DT 8.2 capped 0 1s
+[strong_potential] T 0.1717 10T 0.4066 | blown 0 negative trajectories 0 | LDB violations 0.137 sigma<0 0 | substeps/DT 8.1 capped 0 1s
+[grid16] T 0.07056 10T 0.2561 | blown 0 negative trajectories 0 | LDB violations 0.165 sigma<0 0 | substeps/DT 8.1 capped 0 2s
+done

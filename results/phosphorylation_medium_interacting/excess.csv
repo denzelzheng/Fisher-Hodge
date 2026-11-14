@@ -1,0 +1,5 @@
+Method,"largest |∇G|, training states","largest |g_θ|, training states",parameters of G_θ,parameters of g_θ
+Neural Chart,1.5048325321515619,0.3256514008968482,"1,313","4,929"
+"Neural Chart, virial excess free energy",1.4816023966614023,0.4781921627647172,"1,388","4,929"
+"Neural Chart, excess free energy without site features",1.8498737866087906,2.989322791526959,"1,217","4,929"
+"Neural Chart, no excess free energy",0.0,15.346942026357716,0,"4,929"

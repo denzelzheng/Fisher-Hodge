@@ -1,0 +1,13 @@
+Method,quantity,"unseen media, training conditions (ΔG 1–3)","unseen media, drive ΔG 3–4","unseen media, stronger, finer potential U","unseen media, 16×16 grid"
+Neural Chart,"σ, relative error (t > 0)",0.03802073002054791,0.045340848992135294,0.07739313212156711,0.03730594308016826
+Neural Chart,"cycle affinity, model; reference",5.929; 5.929,7.388; 7.388,5.777; 5.777,5.700; 5.700
+"Neural Chart, virial excess free energy","σ, relative error (t > 0)",0.008289763887825582,0.03807738805982479,0.03757595847684632,0.007410718299379471
+"Neural Chart, virial excess free energy","cycle affinity, model; reference",5.929; 5.929,7.388; 7.388,5.777; 5.777,5.700; 5.700
+"Neural Chart, excess free energy without site features","σ, relative error (t > 0)",0.8600029642269987,0.9124828893906922,0.48304730783785776,0.9880903854786751
+"Neural Chart, excess free energy without site features","cycle affinity, model; reference",5.929; 5.929,7.388; 7.388,5.777; 5.777,5.700; 5.700
+"Neural Chart, no excess free energy","σ, relative error (t > 0)",0.25460511030568406,0.16623647448121387,0.13133568600027073,0.34053930188971027
+"Neural Chart, no excess free energy","cycle affinity, model; reference",5.929; 5.929,7.388; 7.388,5.777; 5.777,5.700; 5.700
+CRNN (mass action),"σ, relative error (t > 0)",0.9266819118614089,0.8179791802121593,0.8956289367871506,0.9250362038539497
+CRNN (mass action),"cycle affinity, model; reference",1.257; 5.929,2.716; 7.388,1.105; 5.777,1.028; 5.700
+CRNN (condition features),"σ, relative error (t > 0)",0.8560134333469837,0.9213512998961222,0.8126115633337457,0.8415937606883335
+CRNN (condition features),"cycle affinity, model; reference",1.305; 5.929,0.973; 7.388,0.882; 5.777,1.106; 5.700

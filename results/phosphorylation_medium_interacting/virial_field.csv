@@ -1,0 +1,25 @@
+Method,test set,coefficient,Pearson r over sites,RMSE,"slope, learned against true",standard deviation of the true coefficient
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",X-X,,0.0028970948116965956,,0.0
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",X-Xp,0.9986299499054018,0.00511113371931843,1.0009731828513546,0.09497642815966434
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",X-E,,0.0018083189630572025,,0.0
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",Xp-Xp,,0.0016243594261535672,,0.0
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",Xp-E,0.9989240846532612,0.004439796272002529,0.9941545847294443,0.09497642815966434
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",E-E,,0.0035928835180011258,,0.0
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",X-X,,0.002965801071709047,,0.0
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",X-Xp,0.9986195989877037,0.0051369274114924715,1.0082522567316432,0.09400772884923247
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",X-E,,0.0018106059485567274,,0.0
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",Xp-Xp,,0.0015132835279404128,,0.0
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",Xp-E,0.9988918564028583,0.004458432889258872,0.9999202169149958,0.09400772884923247
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",E-E,,0.0035697298073496067,,0.0
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",X-X,,0.0028654576422705758,,0.0
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",X-Xp,0.9986864297991362,0.005053161179559956,1.0017199059610573,0.09405283054971264
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",X-E,,0.0018822266799969087,,0.0
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",Xp-Xp,,0.0015682250207950756,,0.0
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",Xp-E,0.998980396372367,0.004260925971146587,0.9950061632656997,0.09405283054971264
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",E-E,,0.0040252892382684705,,0.0
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",X-X,,0.002786284982925751,,0.0
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",X-Xp,0.9986142296345568,0.005138646151046329,1.00056137327614,0.0940292200047597
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",X-E,,0.002021209171782894,,0.0
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",Xp-Xp,,0.001699075462783543,,0.0
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",Xp-E,0.9989658347954609,0.004293547981458337,0.9956539277593751,0.0940292200047597
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",E-E,,0.004152758149640055,,0.0

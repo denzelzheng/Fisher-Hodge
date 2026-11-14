@@ -1,0 +1,48 @@
+phosphorylation_medium_interacting fno: params 172963 iters 4000
+it     0 loss 9.7554e-02 gnorm 2.46e+00 K 11 substeps/DT 1.0 (max 1) lr 1.00e-03 p 0.000 skipped 0 t 1s
+it   100 loss 3.9542e-03 gnorm 1.99e-01 K 19 substeps/DT 1.0 (max 1) lr 9.98e-04 p 0.025 skipped 0 t 8s
+it   200 loss 2.9764e-03 gnorm 7.19e-02 K 10 substeps/DT 1.0 (max 1) lr 9.94e-04 p 0.050 skipped 0 t 15s
+it   300 loss 1.0207e-03 gnorm 9.06e-02 K 11 substeps/DT 1.0 (max 1) lr 9.86e-04 p 0.075 skipped 0 t 23s
+it   400 loss 5.3697e-04 gnorm 1.54e-02 K 10 substeps/DT 1.0 (max 1) lr 9.76e-04 p 0.100 skipped 0 t 29s
+it   500 loss 1.6199e-04 gnorm 1.42e-02 K 13 substeps/DT 1.0 (max 1) lr 9.62e-04 p 0.125 skipped 0 t 36s
+it   600 loss 1.3035e-04 gnorm 5.03e-03 K 6 substeps/DT 1.0 (max 1) lr 9.46e-04 p 0.150 skipped 0 t 43s
+it   700 loss 1.0132e-04 gnorm 5.98e-03 K 7 substeps/DT 1.0 (max 1) lr 9.27e-04 p 0.175 skipped 0 t 50s
+it   800 loss 9.5198e-05 gnorm 2.09e-02 K 12 substeps/DT 1.0 (max 1) lr 9.05e-04 p 0.200 skipped 0 t 57s
+it   900 loss 7.5546e-05 gnorm 4.94e-03 K 7 substeps/DT 1.0 (max 1) lr 8.81e-04 p 0.225 skipped 0 t 64s
+it  1000 loss 4.3163e-04 gnorm 1.22e-02 K 4 substeps/DT 1.0 (max 1) lr 8.55e-04 p 0.250 skipped 0 t 71s
+it  1100 loss 5.3160e-05 gnorm 2.48e-02 K 20 substeps/DT 1.0 (max 1) lr 8.26e-04 p 0.275 skipped 0 t 78s
+it  1200 loss 4.5517e-05 gnorm 6.85e-03 K 9 substeps/DT 1.0 (max 1) lr 7.96e-04 p 0.300 skipped 0 t 85s
+it  1300 loss 4.2912e-05 gnorm 7.30e-03 K 14 substeps/DT 1.0 (max 1) lr 7.64e-04 p 0.325 skipped 0 t 93s
+it  1400 loss 3.3818e-05 gnorm 8.71e-03 K 9 substeps/DT 1.0 (max 1) lr 7.30e-04 p 0.350 skipped 0 t 100s
+it  1500 loss 3.5317e-05 gnorm 7.67e-04 K 4 substeps/DT 1.0 (max 1) lr 6.94e-04 p 0.375 skipped 0 t 106s
+it  1600 loss 3.3274e-05 gnorm 8.62e-04 K 4 substeps/DT 1.0 (max 1) lr 6.58e-04 p 0.400 skipped 0 t 113s
+it  1700 loss 2.5514e-05 gnorm 3.39e-03 K 8 substeps/DT 1.0 (max 1) lr 6.21e-04 p 0.425 skipped 0 t 120s
+it  1800 loss 2.7671e-05 gnorm 5.30e-02 K 20 substeps/DT 1.0 (max 1) lr 5.82e-04 p 0.450 skipped 0 t 126s
+it  1900 loss 2.5184e-05 gnorm 4.92e-03 K 5 substeps/DT 1.0 (max 1) lr 5.44e-04 p 0.475 skipped 0 t 134s
+it  2000 loss 2.6390e-05 gnorm 7.08e-04 K 6 substeps/DT 1.0 (max 1) lr 5.05e-04 p 0.500 skipped 0 t 140s
+it  2100 loss 2.3832e-05 gnorm 2.73e-03 K 17 substeps/DT 1.0 (max 1) lr 4.66e-04 p 0.525 skipped 0 t 147s
+it  2200 loss 2.3848e-05 gnorm 2.50e-02 K 20 substeps/DT 1.0 (max 1) lr 4.28e-04 p 0.550 skipped 0 t 154s
+it  2300 loss 1.8278e-05 gnorm 2.03e-03 K 6 substeps/DT 1.0 (max 1) lr 3.89e-04 p 0.575 skipped 0 t 160s
+it  2400 loss 1.5399e-05 gnorm 1.77e-03 K 7 substeps/DT 1.0 (max 1) lr 3.52e-04 p 0.600 skipped 0 t 167s
+it  2500 loss 1.6888e-05 gnorm 2.54e-03 K 6 substeps/DT 1.0 (max 1) lr 3.16e-04 p 0.625 skipped 0 t 172s
+it  2600 loss 1.7069e-05 gnorm 1.01e-03 K 12 substeps/DT 1.0 (max 1) lr 2.80e-04 p 0.650 skipped 0 t 178s
+it  2700 loss 1.4886e-05 gnorm 2.80e-03 K 10 substeps/DT 1.0 (max 1) lr 2.46e-04 p 0.675 skipped 0 t 185s
+it  2800 loss 1.4634e-05 gnorm 2.58e-03 K 6 substeps/DT 1.0 (max 1) lr 2.14e-04 p 0.700 skipped 0 t 191s
+it  2900 loss 1.3002e-05 gnorm 4.30e-04 K 4 substeps/DT 1.0 (max 1) lr 1.84e-04 p 0.725 skipped 0 t 196s
+it  3000 loss 1.2940e-05 gnorm 5.98e-04 K 7 substeps/DT 1.0 (max 1) lr 1.55e-04 p 0.750 skipped 0 t 203s
+it  3100 loss 1.2965e-05 gnorm 2.37e-03 K 18 substeps/DT 1.0 (max 1) lr 1.29e-04 p 0.775 skipped 0 t 209s
+it  3200 loss 1.0130e-05 gnorm 5.26e-03 K 17 substeps/DT 1.0 (max 1) lr 1.05e-04 p 0.800 skipped 0 t 214s
+it  3300 loss 1.1344e-05 gnorm 1.84e-03 K 7 substeps/DT 1.0 (max 1) lr 8.29e-05 p 0.825 skipped 0 t 220s
+it  3400 loss 8.3936e-06 gnorm 1.40e-03 K 10 substeps/DT 1.0 (max 1) lr 6.40e-05 p 0.850 skipped 0 t 226s
+it  3500 loss 1.1571e-05 gnorm 3.14e-03 K 18 substeps/DT 1.0 (max 1) lr 4.77e-05 p 0.875 skipped 0 t 232s
+it  3600 loss 1.1228e-05 gnorm 1.09e-03 K 7 substeps/DT 1.0 (max 1) lr 3.42e-05 p 0.900 skipped 0 t 238s
+it  3700 loss 1.0086e-05 gnorm 1.84e-03 K 19 substeps/DT 1.0 (max 1) lr 2.37e-05 p 0.925 skipped 0 t 244s
+it  3800 loss 9.6311e-06 gnorm 1.34e-03 K 10 substeps/DT 1.0 (max 1) lr 1.61e-05 p 0.950 skipped 0 t 249s
+it  3900 loss 1.0832e-05 gnorm 1.75e-03 K 10 substeps/DT 1.0 (max 1) lr 1.15e-05 p 0.975 skipped 0 t 255s
+it  3999 loss 1.0589e-05 gnorm 2.61e-03 K 20 substeps/DT 1.0 (max 1) lr 1.00e-05 p 1.000 skipped 0 t 261s
+training ended: 4000 steps, 261s, truncated by the budget: False
+[train_conditions] T 0.03594 10T 0.05883 | blown 0 negative trajectories 3 | substeps/DT 1.0 capped None 0s
+[strong_drive] T 0.04347 10T 0.05827 | blown 0 negative trajectories 12 | substeps/DT 1.0 capped None 0s
+[strong_potential] T 0.415 10T 0.5476 | blown 0 negative trajectories 16 | substeps/DT 1.0 capped None 0s
+[grid16] T 0.3676 10T 0.4855 | blown 0 negative trajectories 6 | substeps/DT 1.0 capped None 0s
+done

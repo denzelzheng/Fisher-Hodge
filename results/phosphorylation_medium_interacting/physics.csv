@@ -1,0 +1,31 @@
+Method,quantity,"unseen media, training conditions (ΔG 1–3)","unseen media, drive ΔG 3–4","unseen media, stronger, finer potential U","unseen media, 16×16 grid"
+Neural Chart,hyperedges violating local detailed balance,0.018717447916666668,0.0245148189484127,0.0210968501984127,0.013385106646825396
+Neural Chart,samples with σ < 0,0.0,0.0,0.0,0.0
+Neural Chart,negative values,0.0,0.0,0.0,0.0
+"Neural Chart, virial excess free energy",hyperedges violating local detailed balance,0.015966021825396824,0.02099609375,0.011586991567460318,0.009990389384920634
+"Neural Chart, virial excess free energy",samples with σ < 0,0.0,0.0,0.0,0.0
+"Neural Chart, virial excess free energy",negative values,0.0,0.0,0.0,0.0
+"Neural Chart, excess free energy without site features",hyperedges violating local detailed balance,0.15117342509920634,0.1797417534722222,0.13157242063492064,0.1373586982216418
+"Neural Chart, excess free energy without site features",samples with σ < 0,0.0,0.0,0.0,0.0
+"Neural Chart, excess free energy without site features",negative values,0.0,0.0,0.0,0.0
+"Neural Chart, no excess free energy",hyperedges violating local detailed balance,0.17258804563492064,0.16888330853174602,0.13692801339285715,0.1650545634920635
+"Neural Chart, no excess free energy",samples with σ < 0,0.0,0.0,0.0,0.0
+"Neural Chart, no excess free energy",negative values,0.0,0.0,0.0,0.0
+CRNN (mass action),hyperedges violating local detailed balance,0.21461123511904762,0.18492683531746032,0.20963541666666666,0.19435918898809523
+CRNN (mass action),samples with σ < 0,0.0,0.0,0.0,0.0
+CRNN (mass action),negative values,0.0,0.0,0.0,0.0
+CRNN (condition features),hyperedges violating local detailed balance,0.2168123759920635,0.26594277033730157,0.20977492559523808,0.19806780133928573
+CRNN (condition features),samples with σ < 0,0.0,0.0,0.0,0.0
+CRNN (condition features),negative values,0.0,0.0,0.0,0.0
+UDE closure,hyperedges violating local detailed balance,0.31742874488752554,0.3490606398809524,0.2965230855855856,0.29452272445436506
+UDE closure,samples with σ < 0,0.05214723926380368,0.05714285714285714,0.43243243243243246,0.05357142857142857
+UDE closure,negative values,0.00015871165008291875,0.0009814210199004976,0.03426714085820896,0.0
+FNO,hyperedges violating local detailed balance,N/A,N/A,N/A,N/A
+FNO,samples with σ < 0,N/A,N/A,N/A,N/A
+FNO,negative values,0.0013943952114427861,0.014246799854892205,0.03520807421227198,0.0015296240153399668
+BSMS-GNN,hyperedges violating local detailed balance,N/A,N/A,N/A,N/A
+BSMS-GNN,samples with σ < 0,N/A,N/A,N/A,N/A
+BSMS-GNN,negative values,0.030791679622719736,0.15218827736318408,0.08061256218905473,0.008053806488391376
+GENERIC-FNO,hyperedges violating local detailed balance,N/A,N/A,N/A,N/A
+GENERIC-FNO,samples with σ < 0,N/A,N/A,N/A,N/A
+GENERIC-FNO,negative values,0.08277460354477612,0.08324587997512438,0.0894534489013267,0.03216502124792703

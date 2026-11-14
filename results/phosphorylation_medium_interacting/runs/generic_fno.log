@@ -1,0 +1,20 @@
+phosphorylation_medium_interacting generic_fno: params 1005316 iters 4000
+epoch    0/1334 step 3 loss 1.2092e-05
+epoch  111/1334 step 336 loss 3.9347e-06
+epoch  222/1334 step 669 loss 4.4494e-06
+epoch  333/1334 step 1002 loss 1.5460e-02
+epoch  444/1334 step 1335 loss 8.2700e-06
+epoch  555/1334 step 1668 loss 2.0798e-06
+epoch  666/1334 step 2001 loss 2.3863e-03
+epoch  777/1334 step 2334 loss 3.8647e-06
+epoch  888/1334 step 2667 loss 3.1791e-06
+epoch  999/1334 step 3000 loss 8.8585e-07
+epoch 1110/1334 step 3333 loss 1.8491e-06
+epoch 1221/1334 step 3666 loss 1.6384e-06
+epoch 1332/1334 step 3999 loss 1.7558e-06
+epoch 1333/1334 step 4002 loss 1.0995e-06
+[train_conditions] T 0.6011 10T 0.9013 | blown 0 negative trajectories 16 | substeps/DT 1.0 capped None 1s
+[strong_drive] T 0.7339 10T 0.8596 | blown 0 negative trajectories 16 | substeps/DT 1.0 capped None 1s
+[strong_potential] T 0.7452 10T 0.9327 | blown 0 negative trajectories 16 | substeps/DT 1.0 capped None 1s
+[grid16] T 0.6747 10T 0.8576 | blown 0 negative trajectories 8 | substeps/DT 1.0 capped None 1s
+done

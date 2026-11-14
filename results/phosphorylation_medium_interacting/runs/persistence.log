@@ -1,0 +1,6 @@
+phosphorylation_medium_interacting persistence: params 0 iters 4000
+[train_conditions] T 0.7623 10T 0.8401 | blown 0 negative trajectories 0 | substeps/DT 1.0 capped None 0s
+[strong_drive] T 0.8678 10T 0.906 | blown 0 negative trajectories 0 | substeps/DT 1.0 capped None 0s
+[strong_potential] T 0.8566 10T 0.9232 | blown 0 negative trajectories 0 | substeps/DT 1.0 capped None 0s
+[grid16] T 0.6908 10T 0.8368 | blown 0 negative trajectories 0 | substeps/DT 1.0 capped None 0s
+done

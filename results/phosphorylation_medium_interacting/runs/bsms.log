@@ -1,0 +1,27 @@
+phosphorylation_medium_interacting bsms: params 1392899 iters 4000
+bsms noise 0.001 it 0 loss 9.5619e+00
+bsms noise 0.001 it 500 loss 1.8683e-01
+bsms noise 0.001 it 999 loss 1.3615e-01
+bsms noise 0.001: validation rollout error over the window 1.827
+bsms noise 0.003 it 0 loss 9.5664e+00
+bsms noise 0.003 it 500 loss 1.9129e-01
+bsms noise 0.003 it 999 loss 1.3927e-01
+bsms noise 0.003: validation rollout error over the window 2.128
+bsms noise 0.01 it 0 loss 9.5969e+00
+bsms noise 0.01 it 500 loss 2.2472e-01
+bsms noise 0.01 it 999 loss 1.6914e-01
+bsms noise 0.01: validation rollout error over the window 1.415
+bsms noise 0.01 it 0 loss 2.7082e+00
+bsms noise 0.01 it 500 loss 1.4752e-01
+bsms noise 0.01 it 1000 loss 1.1857e-01
+bsms noise 0.01 it 1500 loss 5.7368e-02
+bsms noise 0.01 it 2000 loss 5.9373e-02
+bsms noise 0.01 it 2500 loss 5.8424e-02
+bsms noise 0.01 it 3000 loss 5.8666e-02
+bsms noise 0.01 it 3500 loss 5.4143e-02
+bsms noise 0.01 it 3999 loss 5.6672e-02
+[train_conditions] T 0.131 10T 0.336 | blown 0 negative trajectories 16 | substeps/DT 1.0 capped None 1s
+[strong_drive] T 0.1903 10T 0.5024 | blown 0 negative trajectories 16 | substeps/DT 1.0 capped None 1s
+[strong_potential] T 0.3064 10T 0.594 | blown 0 negative trajectories 16 | substeps/DT 1.0 capped None 1s
+[grid16] T 0.1449 10T 0.301 | blown 0 negative trajectories 8 | substeps/DT 1.0 capped None 1s
+done

@@ -1,0 +1,81 @@
+Method,test set,hyperedges,Pearson r of log k,Spearman r of log k,RMSE of log k,median log ratio (learned / true),standard deviation of the true log k
+Neural Chart,"unseen media, training conditions (ΔG 1–3)",all,0.9996197099013646,0.8333333334245555,0.028130155650017516,-0.01,0.8206328482714829
+Neural Chart,"unseen media, training conditions (ΔG 1–3)",R1,,,0.02073974831732056,-0.00,0.0
+Neural Chart,"unseen media, training conditions (ΔG 1–3)",R2,,,0.03916455242071182,-0.03,0.0
+Neural Chart,"unseen media, training conditions (ΔG 1–3)",transport X,,,0.03225616340303492,-0.02,0.0
+Neural Chart,"unseen media, training conditions (ΔG 1–3)",transport Xp,,,0.018747192587401065,+0.01,0.0
+Neural Chart,"unseen media, drive ΔG 3–4",all,0.9994935189677673,0.8333333334245555,0.03598028979444881,-0.02,0.8206328482714829
+Neural Chart,"unseen media, drive ΔG 3–4",R1,,,0.03318580344233747,-0.02,0.0
+Neural Chart,"unseen media, drive ΔG 3–4",R2,,,0.04857156579165195,-0.04,0.0
+Neural Chart,"unseen media, drive ΔG 3–4",transport X,,,0.04276774202753257,-0.03,0.0
+Neural Chart,"unseen media, drive ΔG 3–4",transport Xp,,,0.018011572006930994,+0.00,0.0
+Neural Chart,"unseen media, stronger, finer potential U",all,0.9986682074373382,0.8333333334245555,0.054237871995957414,-0.02,0.8206328482714829
+Neural Chart,"unseen media, stronger, finer potential U",R1,,,0.053360018272389835,-0.01,0.0
+Neural Chart,"unseen media, stronger, finer potential U",R2,,,0.07238403159566258,-0.04,0.0
+Neural Chart,"unseen media, stronger, finer potential U",transport X,,,0.05889293256830115,-0.03,0.0
+Neural Chart,"unseen media, stronger, finer potential U",transport Xp,,,0.03624214369238235,-0.00,0.0
+Neural Chart,"unseen media, 16×16 grid",all,0.9995578998733352,0.8333333333561389,0.028973883198132256,-0.01,0.8206328482714829
+Neural Chart,"unseen media, 16×16 grid",R1,,,0.022641427727414953,+0.00,0.0
+Neural Chart,"unseen media, 16×16 grid",R2,,,0.03949309243734048,-0.03,0.0
+Neural Chart,"unseen media, 16×16 grid",transport X,,,0.033558291050839656,-0.02,0.0
+Neural Chart,"unseen media, 16×16 grid",transport Xp,,,0.018871394346579945,+0.01,0.0
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",all,0.9998312189828101,0.8333333334245555,0.016772309965452672,-0.00,0.8206328482714829
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",R1,,,0.020740816917043728,-0.01,0.0
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",R2,,,0.01631037942677218,+0.00,0.0
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",transport X,,,0.014234991982714525,-0.00,0.0
+"Neural Chart, virial excess free energy","unseen media, training conditions (ΔG 1–3)",transport Xp,,,0.017122825884412947,-0.00,0.0
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",all,0.9995635471675077,0.8333333334245555,0.030673905115837882,-0.01,0.8206328482714829
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",R1,,,0.04320999332998749,-0.02,0.0
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",R2,,,0.03690357488355741,-0.01,0.0
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",transport X,,,0.02954170100152879,-0.01,0.0
+"Neural Chart, virial excess free energy","unseen media, drive ΔG 3–4",transport Xp,,,0.018315692335279136,-0.01,0.0
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",all,0.9993973130990736,0.8333333334245555,0.033301753636167636,-0.01,0.8206328482714829
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",R1,,,0.04342430628179762,-0.01,0.0
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",R2,,,0.03422516003419209,-0.00,0.0
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",transport X,,,0.02943318722747355,-0.01,0.0
+"Neural Chart, virial excess free energy","unseen media, stronger, finer potential U",transport Xp,,,0.03053181779150706,-0.01,0.0
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",all,0.9997921573955662,0.8333333333561389,0.0179388150741582,-0.00,0.8206328482714829
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",R1,,,0.022023911091720416,-0.00,0.0
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",R2,,,0.018201751371093984,+0.01,0.0
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",transport X,,,0.015874548272911806,-0.00,0.0
+"Neural Chart, virial excess free energy","unseen media, 16×16 grid",transport Xp,,,0.017470654525516945,-0.00,0.0
+"Neural Chart, excess free energy without site features","unseen media, training conditions (ΔG 1–3)",all,0.5947909420740375,0.6572850506558875,0.733237488385778,+0.12,0.8206328482714829
+"Neural Chart, excess free energy without site features","unseen media, training conditions (ΔG 1–3)",R1,,,0.38852192936652674,+0.08,0.0
+"Neural Chart, excess free energy without site features","unseen media, training conditions (ΔG 1–3)",R2,,,0.9860158760779851,+0.95,0.0
+"Neural Chart, excess free energy without site features","unseen media, training conditions (ΔG 1–3)",transport X,,,0.5965041638226823,+0.42,0.0
+"Neural Chart, excess free energy without site features","unseen media, training conditions (ΔG 1–3)",transport Xp,,,0.8339700995400207,-0.53,0.0
+"Neural Chart, excess free energy without site features","unseen media, drive ΔG 3–4",all,0.626272736674391,0.667189001781683,0.7306656138492815,+0.22,0.8206328482714829
+"Neural Chart, excess free energy without site features","unseen media, drive ΔG 3–4",R1,,,0.3747199016914211,+0.15,0.0
+"Neural Chart, excess free energy without site features","unseen media, drive ΔG 3–4",R2,,,0.965824030064594,+0.91,0.0
+"Neural Chart, excess free energy without site features","unseen media, drive ΔG 3–4",transport X,,,0.6654559021617257,+0.53,0.0
+"Neural Chart, excess free energy without site features","unseen media, drive ΔG 3–4",transport Xp,,,0.7887773001148325,-0.50,0.0
+"Neural Chart, excess free energy without site features","unseen media, stronger, finer potential U",all,0.4588019836293564,0.5386197074975323,1.0596600338927464,-0.15,0.8206328482714829
+"Neural Chart, excess free energy without site features","unseen media, stronger, finer potential U",R1,,,0.8501535430462925,-0.13,0.0
+"Neural Chart, excess free energy without site features","unseen media, stronger, finer potential U",R2,,,0.9459654586857115,+0.75,0.0
+"Neural Chart, excess free energy without site features","unseen media, stronger, finer potential U",transport X,,,0.7758169567197892,+0.29,0.0
+"Neural Chart, excess free energy without site features","unseen media, stronger, finer potential U",transport Xp,,,1.3992642223913458,-0.80,0.0
+"Neural Chart, excess free energy without site features","unseen media, 16×16 grid",all,0.5982232727104059,0.6697455368934623,0.7223538284529113,+0.13,0.8206328482714829
+"Neural Chart, excess free energy without site features","unseen media, 16×16 grid",R1,,,0.37361881030613514,+0.09,0.0
+"Neural Chart, excess free energy without site features","unseen media, 16×16 grid",R2,,,1.0289320015652548,+0.97,0.0
+"Neural Chart, excess free energy without site features","unseen media, 16×16 grid",transport X,,,0.5912050445971055,+0.42,0.0
+"Neural Chart, excess free energy without site features","unseen media, 16×16 grid",transport Xp,,,0.7853124957969544,-0.52,0.0
+"Neural Chart, no excess free energy","unseen media, training conditions (ΔG 1–3)",all,0.5681003138864686,0.7167386365787098,0.927850740462397,-0.00,0.8206328482714829
+"Neural Chart, no excess free energy","unseen media, training conditions (ΔG 1–3)",R1,,,0.6341246086539094,-0.07,0.0
+"Neural Chart, no excess free energy","unseen media, training conditions (ΔG 1–3)",R2,,,0.6603982688201419,+0.34,0.0
+"Neural Chart, no excess free energy","unseen media, training conditions (ΔG 1–3)",transport X,,,1.129392676110158,+0.06,0.0
+"Neural Chart, no excess free energy","unseen media, training conditions (ΔG 1–3)",transport Xp,,,0.9423763719968969,-0.21,0.0
+"Neural Chart, no excess free energy","unseen media, drive ΔG 3–4",all,0.7323529483434784,0.7489910546904635,0.6533702433267201,-0.07,0.8206328482714829
+"Neural Chart, no excess free energy","unseen media, drive ΔG 3–4",R1,,,0.4768781997018716,-0.09,0.0
+"Neural Chart, no excess free energy","unseen media, drive ΔG 3–4",R2,,,0.4442918215419942,+0.27,0.0
+"Neural Chart, no excess free energy","unseen media, drive ΔG 3–4",transport X,,,0.6755800793139118,-0.04,0.0
+"Neural Chart, no excess free energy","unseen media, drive ΔG 3–4",transport Xp,,,0.7822183589054019,-0.32,0.0
+"Neural Chart, no excess free energy","unseen media, stronger, finer potential U",all,0.3310297780792534,0.5777387488290888,1.82731121017401,-0.17,0.8206328482714829
+"Neural Chart, no excess free energy","unseen media, stronger, finer potential U",R1,,,1.5540625786938835,-0.24,0.0
+"Neural Chart, no excess free energy","unseen media, stronger, finer potential U",R2,,,1.3895404702783403,+0.19,0.0
+"Neural Chart, no excess free energy","unseen media, stronger, finer potential U",transport X,,,2.0850520219707964,-0.06,0.0
+"Neural Chart, no excess free energy","unseen media, stronger, finer potential U",transport Xp,,,1.8699706504753741,-0.48,0.0
+"Neural Chart, no excess free energy","unseen media, 16×16 grid",all,0.556127883598802,0.7469689067934654,0.9389752474139967,+0.01,0.8206328482714829
+"Neural Chart, no excess free energy","unseen media, 16×16 grid",R1,,,0.6549204918101151,-0.06,0.0
+"Neural Chart, no excess free energy","unseen media, 16×16 grid",R2,,,0.7525538023520165,+0.39,0.0
+"Neural Chart, no excess free energy","unseen media, 16×16 grid",transport X,,,1.1275014294646677,+0.07,0.0
+"Neural Chart, no excess free energy","unseen media, 16×16 grid",transport Xp,,,0.9360208514290796,-0.17,0.0
