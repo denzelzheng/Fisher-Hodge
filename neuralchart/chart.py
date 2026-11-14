@@ -42,6 +42,7 @@ VARIANTS = {
     'chart-const-k': dict(material=False),
     'chart-no-excess': dict(excess=False),
     'chart-virial': dict(excess='virial'),
+    'chart-virial-const-k': dict(excess='virial', material=False),
     'chart-no-site-features': dict(site_descriptors=0),
     'chart-zero-init': dict(closed_form=False),
     'chart-no-projection': dict(projection=False),

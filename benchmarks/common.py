@@ -20,6 +20,7 @@ LABELS = {
     'chart-reversible': 'Neural Chart, reversible (no drive)',
     'chart-no-excess': 'Neural Chart, no excess free energy',
     'chart-virial': 'Neural Chart, virial excess free energy',
+    'chart-virial-const-k': 'Neural Chart, virial excess free energy, constant mobility per class',
     'chart-no-site-features': 'Neural Chart, excess free energy without site features',
     'chart-learned-chem-mu0': 'Neural Chart, learned chemostat standard free energies',
     'oracle': 'Oracle (true rates in the Neural Chart class)',
