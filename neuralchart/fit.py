@@ -203,12 +203,14 @@ def fit_linear(model, data, dt, rule='simpson', floor=FLOOR, batch=16, log=print
     nc = 0 if log_rates is None else log_rates.numel()
     core = np.zeros(0) if log_rates is None else log_rates.detach().cpu().numpy().astype(np.float64)
     theta = torch.cat([p.detach().reshape(-1) for p in params]).cpu().numpy().astype(np.float64)
-    top = (kap[free] * np.exp(U[free] @ theta)).max() if free.any() else 1.0   # the largest fitted factor against unit rates
-    low = np.log(floor * top) - core if free.any() else np.full(nc, -np.inf)
+    scale = np.exp(U @ theta)                      # the current rate factor of every class, so that kappa * scale is a rate against unit rates
+    lowest = lambda dl: np.log(floor * (np.exp(U[free] @ dl) * scale[free]).max()) - core if free.any() else np.full(nc, -np.inf)
+    low = lowest(delta)
     if proj_err > 1e-8 or (delta[:nc] < low).any():
         # the classes are coupled (fewer independent directions in theta than classes, e.g. a given standard
         # affinity): weight the projection by the curvature of the residual, G_rr kappa_r^2, so that classes the data
-        # barely see do not dominate, then minimise the residual itself over theta
+        # barely see do not dominate, then minimise the residual itself over theta.  The floor is taken from the largest
+        # rate of this constrained fit: an NNLS factor that the constraint does not allow cannot raise it.
         w = np.sqrt(np.diag(G)[free] * np.maximum(kap[free], zero) ** 2) + 1e-300
         delta, *_ = np.linalg.lstsq(w[:, None] * U[free], w * tgt[free], rcond=1e-10)
 
@@ -216,9 +218,14 @@ def fit_linear(model, data, dt, rule='simpson', floor=FLOOR, batch=16, log=print
             k = np.where(free, np.exp(U @ dl), 1.0)
             g = (2 * (G @ k) - 2 * h) / yy
             return res(k), U.T @ (np.where(free, k, 0.0) * g)
-        bounds = [(x, None) for x in low] + [(None, None)] * (U.shape[1] - nc)
-        delta = scipy.optimize.minimize(f, delta, jac=True, method='L-BFGS-B', bounds=bounds, options=dict(maxiter=2000, ftol=1e-15, gtol=1e-12)).x
+        opts = dict(maxiter=2000, ftol=1e-15, gtol=1e-12)
+        delta = scipy.optimize.minimize(f, delta, jac=True, method='L-BFGS-B', options=opts).x
+        low = lowest(delta)
+        if (delta[:nc] < low).any():
+            bounds = [(x, None) for x in low] + [(None, None)] * (U.shape[1] - nc)
+            delta = scipy.optimize.minimize(f, np.concatenate([np.maximum(delta[:nc], low), delta[nc:]]), jac=True, method='L-BFGS-B', bounds=bounds, options=opts).x
         proj_err = float(np.abs(U[free] @ delta - tgt[free]).max())
+    top = float(np.exp(low[0] + core[0])) / floor if nc and free.any() else 1.0
     k_eff = np.where(free, np.exp(U @ delta), 1.0)
     off = 0
     for p in params:
