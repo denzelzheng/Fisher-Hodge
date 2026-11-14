@@ -36,7 +36,7 @@ LABELS = {
     'persistence': 'Persistence (u(t) = u(0))',
 }
 # models with their own edge (hyperedge) flux: the local-detailed-balance and entropy columns apply to them
-OWN_FLUX = ('chart', 'chart-virial', 'chart-no-site-features', 'chart-const-k', 'chart-given-mu0', 'chart-zero-init', 'chart-no-projection', 'chart-reversible', 'chart-no-excess', 'chart-learned-chem-mu0', 'oracle', 'oracle-no-crowding', 'ude', 'flux_gnn',
+OWN_FLUX = ('chart', 'chart-virial', 'chart-virial-const-k', 'chart-no-site-features', 'chart-const-k', 'chart-given-mu0', 'chart-zero-init', 'chart-no-projection', 'chart-reversible', 'chart-no-excess', 'chart-learned-chem-mu0', 'oracle', 'oracle-no-crowding', 'ude', 'flux_gnn',
             'crnn_mass_action', 'crnn_features')
 
 
