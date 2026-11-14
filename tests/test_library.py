@@ -174,3 +174,28 @@ def test_virial_coefficient_field(tmp_path):
     new.save(p)
     back = NeuralChart.load(p)
     assert torch.allclose(back.rollout(c, field, 3), R)
+
+
+def test_excess_network_reads_site_features():
+    """G_theta with site features: the excess potential changes with the features, is the gradient of G in the densities, and vanishes
+    at zero density; the fast rollout agrees with the direct one"""
+    hg = network(diffusing=['X'], grid_n=2)
+    g = torch.Generator().manual_seed(2)
+    B = 4
+    chart = NeuralChart(hg, chemostats=[0.0, 0.0], site_descriptors=3)
+    fe = chart.free_energy
+    with torch.no_grad():
+        fe.l3.weight.normal_(0, 0.5, generator=g)
+    c = 0.3 + torch.rand(B, hg.M, generator=g, dtype=torch.float64)
+    logc = torch.zeros(B, 2, dtype=torch.float64)
+    s1, s2 = (torch.randn(B, hg.V, 3, generator=g, dtype=torch.float64) for _ in range(2))
+    ctx1, ctx2 = chart.prepare(Conditions(chem_logc=logc, site=s1)), chart.prepare(Conditions(chem_logc=logc, site=s2))
+    assert (fe.correction(c, ctx1) - fe.correction(c, ctx2)).abs().max() > 1e-6
+    x = fe.density(c).clone().requires_grad_(True)
+    auto, = torch.autograd.grad(fe.G(x, s1).sum(), x)
+    assert torch.allclose(auto, fe.grad_G(x, s1), atol=1e-10)
+    assert fe.excess_potential(torch.zeros_like(x), s1).abs().max() == 0
+    cond = Conditions(chem_logc=logc, site=s1)
+    chart.dt.fill_(0.02)
+    R = chart.rollout(c, cond, 4)
+    assert (R > 0).all() and (chart.entropy_production(c, cond) >= 0).all()

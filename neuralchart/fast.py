@@ -219,6 +219,8 @@ class ChartKernel(Kernel):
             P.update(x=feats['edge_sym'].to(dtype))
         if s.excess and ctx.get('virial') is not None:
             P.update(virial=ctx['virial'].to(dtype))
+        if s.excess and ctx.get('site') is not None:
+            P.update(site=ctx['site'].to(dtype))
         return P
 
     def rates(s, c, P):

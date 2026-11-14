@@ -113,9 +113,10 @@ class FreeEnergy(nn.Module):
     Linear with q(z) = softplus(z)^2, which is quadratic in the tails, and a zero last layer (G = 0 at initialisation).  The
     gradient is written out, so it needs no second-order autograd.  excess='virial': G is the second virial form
     G(x) = x^T B x / 2 with one symmetric matrix B of NS (NS + 1) / 2 coefficients, zero at initialisation, so the excess
-    potential is B x.  With site_features > 0 the coefficients are a field: B at a site is B_0 plus an MLP of the local
-    features of that site, Conditions['site'] (B, V, site_features), which may describe the medium or carry a code of the
-    system.  The field does not read the state.  learn_mu0=True adds standard potentials per species."""
+    potential is B x.  With site_features > 0 the excess free energy also reads the local features of the site,
+    Conditions['site'] (B, V, site_features), which may describe the medium or carry a code of the system: the MLP takes
+    them as further inputs, and the virial coefficients become a field, B_0 plus an MLP of the features.  The features are
+    not differentiated and do not read the state.  learn_mu0=True adds standard potentials per species."""
     local_excess = True                                  # neuralchart.fast: the excess potential is site-local
 
     def __init__(s, hg, learn_mu0=False, excess=False, hidden=32, site_features=0):
@@ -124,17 +125,17 @@ class FreeEnergy(nn.Module):
         s.mu0 = nn.Parameter(torch.zeros(s.NS)) if learn_mu0 else None
         s.excess = bool(excess)
         s.virial = excess == 'virial'
+        s.site_features = int(site_features) if excess else 0
         _site_volume(s, hg)
         if s.virial:
             iu = torch.triu_indices(s.NS, s.NS)
             s.register_buffer('iu', iu, persistent=False)
             s.B = nn.Parameter(torch.zeros(iu.shape[1]))
-            s.site_features = int(site_features)
             if s.site_features:
                 s.b1, s.b2, s.b3 = nn.Linear(s.site_features, hidden), nn.Linear(hidden, hidden), nn.Linear(hidden, iu.shape[1])
                 nn.init.zeros_(s.b3.weight); nn.init.zeros_(s.b3.bias)
         elif excess:
-            s.l1, s.l2, s.l3 = nn.Linear(s.NS, hidden), nn.Linear(hidden, hidden), nn.Linear(hidden, 1)
+            s.l1, s.l2, s.l3 = nn.Linear(s.NS + s.site_features, hidden), nn.Linear(hidden, hidden), nn.Linear(hidden, 1)
             nn.init.zeros_(s.l3.weight); nn.init.zeros_(s.l3.bias)
 
     @property
@@ -176,25 +177,35 @@ class FreeEnergy(nn.Module):
         rho = cs if s.inv_v is None else cs * s.inv_v.to(cs.dtype)[None, None, :]
         return rho.transpose(1, 2)
 
-    def G(s, x):
+    def _in(s, x, site):
+        """the input of the MLP: the densities and, with site features, those features (zeros when none are given)"""
+        if not s.site_features:
+            return x
+        if site is None:
+            site = torch.zeros(*x.shape[:-1], s.site_features, dtype=x.dtype, device=x.device)
+        return torch.cat([x, site.to(x.dtype).expand(*x.shape[:-1], s.site_features)], -1)
+
+    def G(s, x, site=None):
         """G_theta at densities x (..., NS), (..., 1)"""
         if s.virial:
             return 0.5 * ((x @ s.virial_matrix(x.dtype)) * x).sum(-1, keepdim=True)
-        return _linear(Fn.softplus(_linear(Fn.silu(_linear(x, s.l1)), s.l2)) ** 2, s.l3)
+        return _linear(Fn.softplus(_linear(Fn.silu(_linear(s._in(x, site), s.l1)), s.l2)) ** 2, s.l3)
 
-    def grad_G(s, x):
-        """grad G_theta at densities x (..., NS), (..., NS)"""
+    def grad_G(s, x, site=None):
+        """the gradient of G_theta in the densities, at densities x (..., NS), (..., NS)"""
         if s.virial:
             return x @ s.virial_matrix(x.dtype)
-        z1 = _linear(x, s.l1)
+        z1 = _linear(s._in(x, site), s.l1)
         p1 = torch.sigmoid(z1)
         z2 = _linear(Fn.silu(z1), s.l2)
         d2 = 2 * Fn.softplus(z2) * torch.sigmoid(z2)
         v = (d2 * s.l3.weight.to(x.dtype)) @ s.l2.weight.to(x.dtype)
-        return (v * (p1 + z1 * p1 * (1 - p1))) @ s.l1.weight.to(x.dtype)
+        return (v * (p1 + z1 * p1 * (1 - p1))) @ s.l1.weight.to(x.dtype)[:, :s.NS]
 
-    def excess_potential(s, x):
+    def excess_potential(s, x, site=None):
         """the excess potential at densities x (..., NS)"""
+        if s.site_features:
+            return s.grad_G(x, site) - s.grad_G(torch.zeros_like(x), site)
         return s.grad_G(x) - s.grad_G(torch.zeros_like(x))
 
     def potential(s, feats):
@@ -214,7 +225,9 @@ class FreeEnergy(nn.Module):
         if s.virial:
             coef = ctx.get('virial') if ctx is not None else None
             return s.virial_potential(s.density(c), coef).transpose(1, 2).reshape(c.shape)
-        return s.excess_potential(s.density(c)).transpose(1, 2).reshape(c.shape)
+        site = ctx.get('site') if ctx is not None and s.site_features else None
+        mu = s.excess_potential(s.density(c), site) if s.site_features else s.excess_potential(s.density(c))
+        return mu.transpose(1, 2).reshape(c.shape)
 
     def phi(s, c, ctx):
         return ctx['Ufull'] + s.correction(c, ctx)
@@ -230,7 +243,11 @@ class FreeEnergy(nn.Module):
         elif s.excess:
             x = s.density(c)
             x0 = torch.zeros_like(x)
-            g = (s.G(x) - s.G(x0))[..., 0] - (s.grad_G(x0) * x).sum(-1)
+            if s.site_features:
+                site = ctx.get('site') if ctx is not None else None
+                g = (s.G(x, site) - s.G(x0, site))[..., 0] - (s.grad_G(x0, site) * x).sum(-1)
+            else:
+                g = (s.G(x) - s.G(x0))[..., 0] - (s.grad_G(x0) * x).sum(-1)
             if s.inv_v is not None:
                 g = g / s.inv_v.to(c.dtype)[None]
             F = F + g.sum(-1)
@@ -406,6 +423,8 @@ class MasterEquation(nn.Module):
         ctx['Ufull'] = s.free_energy.potential(feats)
         if getattr(s.free_energy, 'virial', False):
             ctx['virial'] = s.free_energy.coefficients(feats)
+        elif getattr(s.free_energy, 'site_features', 0) and isinstance(feats.get('raw'), dict):
+            ctx['site'] = feats['raw'].get('site')
         ctx['k'] = s.kinetics.base(feats)
         ctx['A'] = s.drive(feats) * s.knobs['drive_scale']
         return ctx
