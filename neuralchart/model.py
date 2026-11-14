@@ -111,7 +111,9 @@ class FreeEnergy(nn.Module):
     mu = log c + U / T + dG(c),  dG(c) = grad G(c / V) - grad G(0), the excess potential of the excess free energy G.
     excess=True: G is one scalar MLP of the local densities of all species, weights shared across sites: Linear-SiLU-Linear-q-
     Linear with q(z) = softplus(z)^2, which is quadratic in the tails, and a zero last layer (G = 0 at initialisation).  The
-    gradient is written out, so it needs no second-order autograd.  learn_mu0=True adds standard potentials per species."""
+    gradient is written out, so it needs no second-order autograd.  excess='virial': G is the second virial form
+    G(x) = x^T B x / 2 with one symmetric matrix B of NS (NS + 1) / 2 coefficients, zero at initialisation, so the excess
+    potential is B x.  learn_mu0=True adds standard potentials per species."""
     local_excess = True                                  # neuralchart.fast: the excess potential is site-local
 
     def __init__(s, hg, learn_mu0=False, excess=False, hidden=32):
@@ -119,8 +121,13 @@ class FreeEnergy(nn.Module):
         s.hg, s.NS, s.V = hg, hg.n_species, hg.V
         s.mu0 = nn.Parameter(torch.zeros(s.NS)) if learn_mu0 else None
         s.excess = bool(excess)
+        s.virial = excess == 'virial'
         _site_volume(s, hg)
-        if excess:
+        if s.virial:
+            iu = torch.triu_indices(s.NS, s.NS)
+            s.register_buffer('iu', iu, persistent=False)
+            s.B = nn.Parameter(torch.zeros(iu.shape[1]))
+        elif excess:
             s.l1, s.l2, s.l3 = nn.Linear(s.NS, hidden), nn.Linear(hidden, hidden), nn.Linear(hidden, 1)
             nn.init.zeros_(s.l3.weight); nn.init.zeros_(s.l3.bias)
 
@@ -130,7 +137,16 @@ class FreeEnergy(nn.Module):
 
     def excess_parameters(s):
         """the parameters of G_theta (empty without it)"""
+        if s.virial:
+            return [s.B]
         return [p for l in (s.l1, s.l2, s.l3) for p in l.parameters()] if s.excess else []
+
+    def virial_matrix(s, dtype=None):
+        """the symmetric matrix B of the virial form"""
+        B = torch.zeros(s.NS, s.NS, dtype=s.B.dtype, device=s.B.device)
+        B = B.index_put((s.iu[0], s.iu[1]), s.B)
+        B = B + B.T - torch.diag(torch.diagonal(B))
+        return B if dtype is None else B.to(dtype)
 
     def density(s, c):
         """the local densities (B, V, NS) of a state c (B, M)"""
@@ -140,10 +156,14 @@ class FreeEnergy(nn.Module):
 
     def G(s, x):
         """G_theta at densities x (..., NS), (..., 1)"""
+        if s.virial:
+            return 0.5 * ((x @ s.virial_matrix(x.dtype)) * x).sum(-1, keepdim=True)
         return _linear(Fn.softplus(_linear(Fn.silu(_linear(x, s.l1)), s.l2)) ** 2, s.l3)
 
     def grad_G(s, x):
         """grad G_theta at densities x (..., NS), (..., NS)"""
+        if s.virial:
+            return x @ s.virial_matrix(x.dtype)
         z1 = _linear(x, s.l1)
         p1 = torch.sigmoid(z1)
         z2 = _linear(Fn.silu(z1), s.l2)
