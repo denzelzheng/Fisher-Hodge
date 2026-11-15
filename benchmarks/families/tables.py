@@ -325,8 +325,8 @@ def make_tables(out, main=None, ablation=(), name='phosphorylation_family'):
                'The wall times in the tables above were measured while up to twelve jobs shared the GPU.  Here one process ran alone.', '',
                '| model | context | inference (s) | 50 refinement steps (s) | fit from scratch (s) |', '|---|---|---|---|---|']
         for k, v in t.items():
-            name, ctx = k.split('/')
-            md.append(f"| {name} | {ctx[1:]} | {_fmt(v.get('infer_s'))} | {_fmt(v.get('refine50_s'))} | {_fmt(v.get('fit_s'))} |")
+            run, ctx = k.split('/')
+            md.append(f"| {run} | {ctx[1:]} | {_fmt(v.get('infer_s'))} | {_fmt(v.get('refine50_s'))} | {_fmt(v.get('fit_s'))} |")
         md.append('')
     if name != 'phosphorylation_family':
         l, r = _virial_table(_groups([x for x in rows if x['decoder'] in ('virial', 'chart-virial', 'chart-virial-const-k', 'virial-gauss-newton', 'family_mobility', 'oracle')]),
@@ -373,6 +373,8 @@ def make_heldout(out, name='phosphorylation_family'):
         sm = _summary(groups[key])
         md.append(f'| {_label(dec, ref)} | {tag} | {lr if lr is not None else "–"} | {ctx} | ' + ' | '.join(_fmt(sm[c[0]]) for c in cols) + ' |')
         recs.append(dict(model=_label(dec, ref), run=tag, refine_lr=lr, context=ctx, **{c[0]: sm[c[0]] for c in cols}))
+    if not recs:                                       # no held-out evaluation files (the design was fixed before training)
+        return
     dest = os.path.join(RESULTS, name)
     os.makedirs(dest, exist_ok=True)
     open(os.path.join(dest, 'heldout.md'), 'w').write('\n'.join(md) + '\n')

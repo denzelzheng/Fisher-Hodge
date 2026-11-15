@@ -167,7 +167,7 @@ def cmd_timing(a, dev, log):
     for kind in a.timing_kinds:
         tr = P.trajectories(d, 'context', 0, a.context, dev)
         t0 = time.time()
-        fit_single(kind, tr, d['n'], P.known_chem_mu0(), log=lambda *x: None)
+        fit_single(kind, tr, d['n'], P.known_chem_mu0(), log=lambda *x: None, params=P.system_params(d, 0))
         out[f'{kind}/c{a.context}'] = dict(fit_s=time.time() - t0)
         log(kind, out[f'{kind}/c{a.context}'])
     json.dump(out, open(os.path.join(OUT, 'timing_idle.json'), 'w'), indent=1)
