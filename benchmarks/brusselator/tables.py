@@ -12,10 +12,10 @@ from neuralchart.chart import ABLATIONS
 from . import config as C
 from .test_sets import TEST_SETS, LABELS as SET_LABELS
 
-MODELS = ['chart', 'chart-given-mu0', 'chart-learned-chem-mu0', 'chart-const-k', 'chart-no-excess', 'chart-zero-init', 'chart-no-projection', 'chart-reversible', 'flux_gnn',
+MODELS = ['chart', 'chart-virial', 'chart-virial-const-k', 'chart-given-mu0', 'chart-learned-chem-mu0', 'chart-const-k', 'chart-no-excess', 'chart-zero-init', 'chart-no-projection', 'chart-reversible', 'flux_gnn',
           'crnn_mass_action', 'crnn_features', 'ude', 'bsms', 'fno', 'generic_fno', 'persistence']
 MAIN = ['chart', 'chart-given-mu0', 'flux_gnn', 'crnn_mass_action', 'crnn_features', 'ude', 'bsms', 'fno', 'generic_fno', 'persistence']
-ABLATION_MODELS = ['chart', 'chart-given-mu0', 'chart-learned-chem-mu0', 'chart-const-k', 'chart-no-excess', 'chart-zero-init', 'chart-no-projection', 'chart-reversible', 'flux_gnn']
+ABLATION_MODELS = ['chart', 'chart-virial', 'chart-virial-const-k', 'chart-given-mu0', 'chart-learned-chem-mu0', 'chart-const-k', 'chart-no-excess', 'chart-zero-init', 'chart-no-projection', 'chart-reversible', 'flux_gnn']
 
 
 def _set(r, s):
@@ -139,7 +139,7 @@ def make_tables(models=MODELS, out=None, runs=None):
                             ('ablations', ablation_table(R)),
                             ('oscillation_patterns', oscillation_table(R, models)),
                             ('entropy_readout', entropy_table(R, models)),
-                            ('excess_law', excess_law_table(R, ['chart', 'chart-given-mu0', 'chart-learned-chem-mu0'])),
+                            ('excess_law', excess_law_table(R, ['chart', 'chart-virial', 'chart-virial-const-k', 'chart-given-mu0', 'chart-learned-chem-mu0'])),
                             ('training', training_table(R, models))):
         print(write_table(os.path.join(out, stem), h, rows), '\n')
     excess_table(R, ABLATION_MODELS, os.path.join(out, 'excess'))
