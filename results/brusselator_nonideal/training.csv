@@ -1,0 +1,11 @@
+Method,gradient steps,training time (h),final training loss,substeps per sampling step (mean),largest substeps per sampling step
+Neural Chart,500,0.02,2.68147626093509e-08,8.012,16
+"Neural Chart, virial excess free energy",500,0.01,1.1831821401395252e-07,8.012,16
+"Neural Chart, virial excess free energy, constant mobility per class",500,0.01,1.3885667925259206e-09,8.012,16
+CRNN (mass action),4000,0.04,5.730781736000342e-05,8.015,26
+CRNN (condition features),4000,0.04,4.854852190764514e-05,8.034,49
+UDE closure,4000,0.15,0.0019470870424993336,8.001,9
+BSMS-GNN,4000,0.03,0.042463842930737884,1 (one-step map),1
+FNO,4000,0.09,2.642411989654647e-05,1 (one-step map),1
+GENERIC-FNO,4000,0.05,0.00040154289581550984,1 (one-step map),1
+Persistence (u(t) = u(0)),0 (not trained),–,–,–,–
