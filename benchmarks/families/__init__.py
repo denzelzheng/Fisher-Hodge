@@ -1,6 +1,6 @@
 """Benchmarks on families of systems: one network, many parameter sets, a model that reads a few trajectories of a new member."""
 
-FAMILIES = ('phosphorylation', 'phosphorylation_latent')
+FAMILIES = ('phosphorylation', 'phosphorylation_latent', 'phosphorylation_mobility')
 
 
 def use(name):

@@ -91,7 +91,8 @@ def solve(n, p, U, dG, c0, nsteps):
     return sol.y.T
 
 
-def make_system(args):
+def make_system(args, solver=None):
+    solver = solver or solve
     i, n, seed, tests = args
     rng = np.random.default_rng([seed, i, 7])
     p = sample_params(rng)
@@ -104,19 +105,19 @@ def make_system(args):
         Us, dGs, Cs = [], [], []
         for _ in range(count):
             U, dG, c0 = sample_trajectory(rng, n, kind)
-            Cs.append(solve(n, p, U, dG, c0, steps)); Us.append(U); dGs.append(dG)
+            Cs.append(solver(n, p, U, dG, c0, steps)); Us.append(U); dGs.append(dG)
         out[name] = dict(c=np.array(Cs), U=np.array(Us), dG=np.array(dGs))
     return out
 
 
-def generate(out, n=4, workers=48):
+def generate(out, n=4, workers=48, maker=None):
     """<out>/train.pt (192 systems; the last N_VAL with test sets) and <out>/test.pt (32 unseen systems with test sets)"""
     from multiprocessing import get_context
     os.makedirs(out, exist_ok=True)
     for split, (count, seed) in SPLITS.items():
         jobs = [(i, n, seed, split == 'test' or i >= count - N_VAL) for i in range(count)]
         with get_context('fork').Pool(workers) as pool:
-            res = pool.map(make_system, jobs)
+            res = pool.map(maker or make_system, jobs)
         d = dict(n=n, params={k: torch.tensor([r['params'][k] for r in res]) for k in PARAMS})
         for name in ['context'] + list(TEST_SETS):
             have = [i for i, r in enumerate(res) if name in r]

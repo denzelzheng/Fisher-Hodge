@@ -246,3 +246,39 @@ def test_gauss_newton_estimate_of_the_virial_coefficients(chem):
     x = fc._tokens(tr.c, tr.conditions, tr.dt)
     base = FunctionalChart(hg, chemostats=chem, code_dim=3, excess='virial', material=False, residual=True)._tokens(tr.c, tr.conditions, tr.dt)
     assert x.shape[1] == base.shape[1] + 6
+
+
+def test_the_shared_mobility_family_and_the_family_model(chem):
+    from benchmarks.families import phosphorylation_latent as L, phosphorylation_mobility as Mo
+    from benchmarks.families.models import FamilyMobility, fit_single
+    hg = P.hg_of(N)
+    rng = np.random.default_rng(2)
+    trs, ps = [], []
+    for _ in range(3):
+        p = Mo.sample_params(rng)
+        U, dG, c0 = Mo.sample_trajectory(rng, N, 'id')
+        C = torch.tensor(Mo.solve(N, p, U, dG, c0, 8))
+        trs.append(Trajectories(C[None], P.conditions(torch.tensor(U)[None], torch.tensor([dG])), dt=P.DT))
+        ps.append(p)
+    c = trs[0].c[0, 3:4]
+    lf = Mo.mobility_log_factor(hg, c)
+    rho = c.reshape(3, -1).sum(0)
+    site = int(np.asarray(hg.meta['site'])[0])
+    assert lf.shape == (1, hg.H) and torch.allclose(lf[0, 0], -torch.log1p(rho[site] / Mo.K_MOB))
+    U_, dG_ = trs[0].conditions['U'], trs[0].conditions['chem_logc'][:, 0] * 2
+    a, b = Mo.true_rates(hg, ps[0], U_, dG_, c)
+    a0, b0 = L.true_rates(hg, ps[0], U_, dG_, c)
+    assert torch.allclose(a, a0 * torch.exp(lf)) and torch.allclose(b, b0 * torch.exp(lf))
+    import benchmarks.families.models as models
+    models.P = Mo
+    try:
+        sc = fit_single('oracle', trs[0], N, chem, params=ps[0])         # the true B and law: only the quadrature error is left
+        assert sc.info['linear_fit']['residual_theta'] < 1e-4
+        fm = FamilyMobility(hg, chemostats=chem)
+        fm.fit(trs[:2], steps=2, batch=2, context_sizes=((1, 5), 1), log=lambda *x: None)
+        assert fm.chart.kinetics.net is fm.ideal.kinetics.net
+        s2 = fm.infer(trs[2])
+        R = s2.rollout(trs[2].c[:, 0], trs[2].conditions, 3)
+        assert torch.isfinite(R).all() and (R > 0).all()
+    finally:
+        models.P = P

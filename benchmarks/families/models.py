@@ -206,6 +206,10 @@ class ChartSystem:
     def excess_potential(s, c, cond):
         return s.chart.excess_potential(c)
 
+    @torch.no_grad()
+    def mobility(s, c, cond):
+        return s.chart.mobility(c, Conditions(cond))
+
     def virial_coefficients(s):
         fe = s.chart.free_energy
         return fe.B.detach().cpu() if fe.virial else None
@@ -228,12 +232,38 @@ class CRNNSystem:
 SINGLE_CHARTS = {k: VARIANTS[k] for k in ('chart', 'chart-virial', 'chart-const-k', 'chart-virial-const-k')}
 
 
-def fit_single(kind, tr, n, chem_mu0, log=print, seed=0):
+from neuralchart.model import Mobility
+
+
+class TrueLawMobility(Mobility):
+    """the oracle mobility: the class constants times the true state-dependent law of the family (P.mobility_log_factor)"""
+
+    @property
+    def rho_dependent(s):
+        return True
+
+    def state_term(s, x, c):
+        return P.mobility_log_factor(s.hg, c).to(c.dtype)
+
+
+def fit_single(kind, tr, n, chem_mu0, log=print, seed=0, params=None):
     """fit one single-system model on the context tr (Trajectories); returns the system wrapper with info['time_s'].
     virial-gauss-newton: the virial form with one constant per class, its coefficients from Gauss-Newton steps on the derivative residual
     from the ideal fit (neuralchart.functional.linearised_virial, 30 steps), then the closed-form step for the constants; no gradient training"""
     t0 = time.time()
     dev = tr.c.device
+    if kind == 'oracle':                       # the true virial coefficients and the true mobility law; constants by the closed-form step
+        from neuralchart.functional import fit_constants
+        m = NeuralChart(P.hg_of(n), chemostats=chem_mu0, excess='virial', material=False).to(dev)
+        if hasattr(P, 'mobility_log_factor'):
+            m.kinetics.__class__ = TrueLawMobility
+        with torch.no_grad():
+            m.free_energy.B.copy_(torch.as_tensor(P.true_virial(params)))
+        m.dt.fill_(tr.dt)
+        lf = fit_constants(m, tr.c, tr.conditions, tr.dt)
+        m.eval()
+        m.accelerate()
+        return ChartSystem(m, dict(linear_fit=lf, time_s=time.time() - t0))
     if kind == 'virial-gauss-newton':
         from neuralchart.functional import fit_constants, ideal_residual, linearised_virial
         hg = P.hg_of(n)
@@ -267,3 +297,117 @@ def fit_single(kind, tr, n, chem_mu0, log=print, seed=0):
         info['time_s'] = time.time() - t0
         return CRNNSystem(m, tr.dt, info)
     raise ValueError(kind)
+
+
+# ------------------------------------------------------------------------------------------ the family model with a shared mobility
+class FamilyMobility(torch.nn.Module):
+    """one mobility network g_theta shared by every system, no encoder.  Per system, with g_theta fixed: the closed-form step without excess
+    free energy, Gauss-Newton steps for the virial coefficients B (neuralchart.functional.linearised_virial), then the closed-form step for the
+    class constants and standard potentials.  Training: the logarithm of the projected derivative residual of each system's context, averaged
+    over a batch of systems; B and the constants sit at their optimum, so the gradient reaches g_theta only."""
+
+    def __init__(s, hg, chemostats=None):
+        super().__init__()
+        s.hg = hg
+        s.args = dict(chemostats=chemostats)
+        s.chart = NeuralChart(hg, chemostats=chemostats, excess='virial', material=True)
+        s.ideal = NeuralChart(hg, chemostats=chemostats, excess=False, material=True)
+        s.ideal.kinetics.net = s.chart.kinetics.net                  # the same g_theta
+        s.history = []
+
+    def place(s, chart, ideal, tr):
+        """B by Gauss-Newton and the constants by the closed-form step for the context tr, g_theta fixed"""
+        from neuralchart.functional import fit_constants, ideal_residual, linearised_virial
+        ideal_residual(ideal, tr.c, tr.conditions, tr.dt)
+        linearised_virial(ideal, chart, tr.c, tr.conditions, tr.dt)
+        return fit_constants(chart, tr.c, tr.conditions, tr.dt)
+
+    def fit(s, systems, steps=10000, batch=8, lr=1e-3, seed=0, val=None, val_every=100, log=print, budget_s=None, context_sizes=CONTEXT_SIZES, **_):
+        from neuralchart.functional import projected_residual
+        rng = np.random.default_rng(seed)
+        torch.manual_seed(seed)
+        s.chart.dt.fill_(systems[0].dt)
+        params = list(s.chart.kinetics.net.parameters())
+        opt = torch.optim.Adam(params, lr=lr)
+        t0 = time.time()
+        hist, skipped = [], 0
+        for it in range(steps):
+            p = it / steps if budget_s is None else max(it / steps, (time.time() - t0) / budget_s)
+            if p >= 1:
+                log(f'family mobility fit: stopped by the time budget at step {it}')
+                break
+            for g in opt.param_groups:
+                g['lr'] = 1e-2 * lr + (lr - 1e-2 * lr) * 0.5 * (1 + math.cos(math.pi * p))
+            opt.zero_grad(set_to_none=True)
+            losses = []
+            for i in rng.choice(len(systems), min(batch, len(systems)), replace=False):
+                tr = systems[i]
+                sizes = [m for m in context_sizes if (m[0] if isinstance(m, tuple) else m) <= tr.c.shape[0]]
+                m = sizes[int(rng.integers(len(sizes)))]
+                k, w = m if isinstance(m, tuple) else (m, tr.c.shape[1] - 1)
+                j = torch.as_tensor(np.sort(rng.choice(tr.c.shape[0], k, replace=False)), device=tr.c.device)
+                sub = Trajectories(tr.c[j][:, :w + 1], tr.conditions.take(j), dt=tr.dt)
+                try:
+                    s.place(s.chart, s.ideal, sub)
+                    loss = projected_residual(s.chart, sub.c, sub.conditions, sub.dt)
+                except (AssertionError, np.linalg.LinAlgError, ValueError, RuntimeError):
+                    skipped += 1
+                    continue
+                if not torch.isfinite(loss):
+                    skipped += 1
+                    continue
+                (torch.log(loss) / batch).backward()
+                losses.append(float(loss))
+            for q in s.chart.parameters():
+                if all(q is not x for x in params):
+                    q.grad = None
+            if not losses or not all(torch.isfinite(q.grad).all() for q in params if q.grad is not None):
+                skipped += 1
+                continue
+            gn = torch.nn.utils.clip_grad_norm_(params, 1.0)
+            opt.step()
+            hist.append(float(np.median(losses)))
+            if it % val_every == 0:
+                msg = f'family mobility fit it {it:5d}: median projected residual {np.median(hist[-val_every:]):.4e} gnorm {float(gn):.2e} skipped {skipped} t {time.time() - t0:.0f}s'
+                if val:
+                    v = s.validate(val)
+                    msg += f' | held-out {v:.4e}'
+                    s.history.append(dict(it=it, train=float(np.median(hist[-val_every:])), val=v, t=time.time() - t0))
+                log(msg)
+        return dict(steps=len(hist), skipped=skipped, time_s=time.time() - t0, history=s.history)
+
+    @torch.no_grad()
+    def validate(s, systems):
+        from neuralchart.functional import projected_residual
+        out = []
+        for tr in systems:
+            try:
+                s.place(s.chart, s.ideal, tr)
+                out.append(float(projected_residual(s.chart, tr.c, tr.conditions, tr.dt)))
+            except (AssertionError, np.linalg.LinAlgError, ValueError, RuntimeError):
+                out.append(float('inf'))
+        return float(np.median(out))
+
+    def infer(s, tr):
+        """the chart of a new system: g_theta frozen, Gauss-Newton for B, closed-form constants"""
+        t0 = time.time()
+        m = NeuralChart(s.hg, chemostats=s.args['chemostats'], excess='virial', material=True).to(s.chart.dt.device)
+        m.load_state_dict(s.chart.state_dict())
+        ideal = NeuralChart(s.hg, chemostats=s.args['chemostats'], excess=False, material=True).to(s.chart.dt.device)
+        ideal.kinetics.net = m.kinetics.net
+        m.dt.fill_(tr.dt)
+        lf = s.place(m, ideal, tr)
+        m.eval()
+        m.accelerate()
+        return ChartSystem(m, dict(linear_fit=lf, infer_time_s=time.time() - t0))
+
+    def save(s, path):
+        torch.save(dict(args=s.args, state=s.state_dict(), history=s.history), path)
+
+    @classmethod
+    def load(cls, path, hg, map_location='cpu'):
+        d = torch.load(path, map_location=map_location, weights_only=False)
+        m = cls(hg, **d['args'])
+        m.load_state_dict(d['state'])
+        m.history = d.get('history', [])
+        return m

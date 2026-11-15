@@ -27,11 +27,12 @@ from neuralchart.functional import CONTEXT_SIZES, FunctionalChart
 from ..common import ROOT
 from . import phosphorylation as P
 from .evaluate import evaluate_system, excess_readout
-from .models import FunctionalFluxGNN, fit_single
+from .models import FamilyMobility, FunctionalFluxGNN, fit_single
 
 DATA = os.environ.get('NC_FAMILY_DATA') or os.path.join(ROOT, 'data', 'phosphorylation_family')
 OUT = os.environ.get('NC_FAMILY_OUT') or os.path.join(ROOT, 'runs', 'phosphorylation_family')
-RESULTS_NAME = dict(phosphorylation='phosphorylation_family', phosphorylation_latent='phosphorylation_family_latent')
+RESULTS_NAME = dict(phosphorylation='phosphorylation_family', phosphorylation_latent='phosphorylation_family_latent',
+                    phosphorylation_mobility='phosphorylation_family_mobility')
 
 
 def _context(k):
@@ -57,7 +58,11 @@ def cmd_train(a, dev, log):
     val = contexts(d, val_idx, dev, 4)
     hg = P.hg_of(d['n'])
     sizes = CONTEXT_SIZES + (((1, P.SHORT),) if hasattr(P, 'SHORT') else ())
-    if a.decoder == 'flux_gnn':
+    if a.decoder == 'family_mobility':
+        m = FamilyMobility(hg, chemostats=P.known_chem_mu0()).to(dev)
+        info = m.fit(systems, steps=a.steps, batch=a.batch, lr=a.lr, seed=a.seed, val=val, val_every=a.val_every, log=log,
+                     budget_s=60 * a.budget_min if a.budget_min else None, context_sizes=sizes)
+    elif a.decoder == 'flux_gnn':
         c = d['context']
         m = FunctionalFluxGNN(hg, code_dim=a.code_dim, neighbours=a.neighbours, dG_mean=float(c['dG'].mean()), dG_std=float(c['dG'].std()),
                               c_scale=float(c['c'].mean()), residual=a.residual, chemostats=P.known_chem_mu0()).to(dev)
@@ -78,6 +83,8 @@ def cmd_train(a, dev, log):
 
 def load_model(tag, hg, dev):
     meta = json.load(open(os.path.join(OUT, f'{tag}.train.json')))
+    if meta['args']['decoder'] == 'family_mobility':
+        return FamilyMobility.load(os.path.join(OUT, f'{tag}.pt'), hg, dev).to(dev), meta
     if meta['args']['decoder'] == 'flux_gnn':
         return FunctionalFluxGNN.load(os.path.join(OUT, f'{tag}.pt'), hg, dev).to(dev), meta
     return FunctionalChart.load(os.path.join(OUT, f'{tag}.pt'), hg, dev).to(dev), meta
@@ -90,7 +97,7 @@ def cmd_evaluate(a, dev, log):
     hg = P.hg_of(d['n'])
     model, meta = load_model(a.tag, hg, dev)
     flux = meta['args']['decoder'] == 'flux_gnn'
-    refine = [0] if flux else a.refine
+    refine = [0] if flux or meta['args']['decoder'] == 'family_mobility' else a.refine
     tag = a.out_tag or f'eval_{a.tag}_{a.split}_{idx[0]}_{idx[-1]}'
     res = []
     for i in idx:
@@ -122,7 +129,7 @@ def cmd_single(a, dev, log):
     res = []
     for i in idx:
         tr = P.trajectories(d, 'context', i, a.context, dev)
-        sc = fit_single(a.kind, tr, d['n'], chem, log=lambda *x: None, seed=a.seed)
+        sc = fit_single(a.kind, tr, d['n'], chem, log=lambda *x: None, seed=a.seed, params=P.system_params(d, i))
         rec = dict(system=i, context=a.context, refine=None, infer_time_s=sc.info['time_s'], refine_time_s=0.0,
                    sets=evaluate_system(sc, d, i, dev), excess=excess_readout(sc, d, i, dev), fit=sc.info)
         res.append(rec)
@@ -184,10 +191,10 @@ def cmd_codes(a, dev, log):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument('--family', default='phosphorylation', choices=['phosphorylation', 'phosphorylation_latent'])
+    p.add_argument('--family', default='phosphorylation', choices=['phosphorylation', 'phosphorylation_latent', 'phosphorylation_mobility'])
     p.add_argument('cmd', choices=['generate', 'train', 'evaluate', 'single', 'tables', 'timing', 'codes'])
     p.add_argument('--n', type=int, default=8)
-    p.add_argument('--decoder', default='mlp', choices=['mlp', 'virial', 'flux_gnn'])
+    p.add_argument('--decoder', default='mlp', choices=['mlp', 'virial', 'flux_gnn', 'family_mobility'])
     p.add_argument('--tag', default=None)
     p.add_argument('--out_tag', default=None)
     p.add_argument('--code_dim', type=int, default=8)
@@ -211,7 +218,7 @@ def main():
     p.add_argument('--refine', type=int, nargs='+', default=[0, 50])
     p.add_argument('--refine_lr', type=float, default=1e-4)
     p.add_argument('--kind', default='chart', choices=['chart', 'chart-virial', 'chart-const-k', 'chart-virial-const-k', 'crnn_mass_action',
-                                                       'virial-gauss-newton'])
+                                                       'virial-gauss-newton', 'oracle'])
     p.add_argument('--context', default='4')
     p.add_argument('--timing_kinds', nargs='*', default=['chart', 'crnn_mass_action'], help='timing: the single-system fits to time')
     p.add_argument('--main', nargs='*', default=None, help='tables: the tags of the functional models in the main table')

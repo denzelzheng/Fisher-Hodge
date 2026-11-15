@@ -9,11 +9,12 @@ import numpy as np
 from ..common import RESULTS
 from . import phosphorylation as P
 
-LABELS = {'mlp': 'functional chart, MLP decoder', 'virial': 'functional chart, virial decoder', 'flux_gnn': 'same encoder, Flux-GNN decoder',
+LABELS = {'family_mobility': 'family model: shared g_θ, Gauss-Newton B, closed-form constants', 'oracle': 'oracle (true B and true mobility law)',
+          'mlp': 'functional chart, MLP decoder', 'virial': 'functional chart, virial decoder', 'flux_gnn': 'same encoder, Flux-GNN decoder',
           'chart': 'single-system chart', 'chart-virial': 'single-system chart-virial', 'chart-const-k': 'single-system chart, constant mobility',
           'chart-virial-const-k': 'single-system chart-virial, constant mobility',
           'virial-gauss-newton': 'single-system virial, Gauss-Newton on the derivative residual (no training)', 'crnn_mass_action': 'single-system CRNN (mass action)'}
-ORDER = ['mlp', 'virial', 'flux_gnn', 'chart', 'chart-const-k', 'chart-virial', 'chart-virial-const-k', 'virial-gauss-newton', 'crnn_mass_action']
+ORDER = ['family_mobility', 'oracle', 'mlp', 'virial', 'flux_gnn', 'chart', 'chart-const-k', 'chart-virial', 'chart-virial-const-k', 'virial-gauss-newton', 'crnn_mass_action']
 
 
 # the labels of the ablation runs (functional charts that differ from the main model in one choice)
@@ -133,7 +134,7 @@ def _virial_table(groups, title):
     pairs = getattr(P, 'PAIRS', ['XX', 'XXp', 'XE', 'XpXp', 'XpE', 'EE'])
     head = ['pooled'] + list(pairs)
     lines = [f'### {title}', '', 'Every coefficient B_ij of the virial form against the true one, over the systems: Pearson r / RMSE / slope of the '
-             'regression of the predicted on the true value; pooled over all pairs, then per pair.', '',
+             'regression of the predicted on the true value / its intercept; pooled over all pairs, then per pair.', '',
              '| model | context | ' + ' | '.join(head) + ' | systems |', '|' + '---|' * (len(head) + 3)]
     recs = []
     for (dec, var, ref, ctx), rs in groups.items():
@@ -144,10 +145,28 @@ def _virial_table(groups, title):
         cells, row = [], dict(table=title, model=_label(dec, ref, var), context=ctx, n_systems=len(ex))
         for k, (a, b) in enumerate([(Pr.ravel(), Tr.ravel())] + [(Pr[:, j], Tr[:, j]) for j in range(Pr.shape[1])]):
             r_, rmse = _pearson(a, b), float(np.sqrt(np.mean((a - b) ** 2)))
-            slope = float(np.polyfit(b, a, 1)[0]) if b.std() > 1e-12 else float('nan')
-            cells.append(f'{_fmt(r_)} / {_fmt(rmse)} / {_fmt(slope)}')
-            row.update({f'{head[k]}_r': r_, f'{head[k]}_rmse': rmse, f'{head[k]}_slope': slope})
+            slope, icpt = np.polyfit(b, a, 1) if b.std() > 1e-12 else (float('nan'), float('nan'))
+            cells.append(f'{_fmt(r_)} / {_fmt(rmse)} / {_fmt(float(slope))} / {_fmt(float(icpt))}')
+            row.update({f'{head[k]}_r': r_, f'{head[k]}_rmse': rmse, f'{head[k]}_slope': float(slope), f'{head[k]}_intercept': float(icpt)})
         lines.append(f'| {row["model"]} | {ctx} | ' + ' | '.join(cells) + f' | {len(ex)} |')
+        recs.append(row)
+    return lines, recs
+
+
+def _mobility_table(groups, title):
+    """the learned against the true state dependence of the mobility (per hyperedge class the mean is removed)"""
+    lines = [f'### {title}', '', 'log k of the model against the log of the true law m_h(c), on the reference states of the training-condition '
+             'test set; per hyperedge class the mean over states and hyperedges is removed from both (the class constants absorb it).  '
+             'Median over systems of: Pearson r, slope of learned on true, RMSE, and the spread of the true and the learned values.', '',
+             '| model | context | r | slope | RMSE | std true | std learned | systems |', '|---|---|---|---|---|---|---|---|']
+    recs = []
+    for (dec, var, ref, ctx), rs in groups.items():
+        mo = [r['excess']['mobility'] for r in rs if r.get('excess') and r['excess'].get('mobility')]
+        if not mo:
+            continue
+        med = lambda k: float(np.median([m[k] for m in mo if m[k] is not None])) if any(m[k] is not None for m in mo) else float('nan')
+        row = dict(table=title, model=_label(dec, ref, var), context=ctx, **{k: med(k) for k in ('pearson', 'slope', 'rmse', 'std_true', 'std_model')})
+        lines.append(f"| {row['model']} | {ctx} | " + ' | '.join(_fmt(row[k]) for k in ('pearson', 'slope', 'rmse', 'std_true', 'std_model')) + f' | {len(mo)} |')
         recs.append(row)
     return lines, recs
 
@@ -175,6 +194,27 @@ def _latent_map(out, tags):
                  'Least squares from the code (and a constant) to (phi, log I), fitted on the 176 training systems with 16 trajectories; R² on the '
                  'test systems.', '', '| run | context | R² phi | R² log I | systems |', '|---|---|---|---|---|'] + lines + ['']
     return lines, recs
+
+
+def _gate_summary(out):
+    """the gate of the shared-mobility family (gate_summary.json, written from the held-out single-system files)"""
+    f = os.path.join(out, 'gate_summary.json')
+    if not os.path.exists(f):
+        return []
+    g = json.load(open(f))
+    lines = ['### Gate on held-out systems (before any family training)', '',
+             'Median over 4 held-out systems of the median 10T error and of the entropy production error over the three test sets; virial '
+             'coefficients pooled over the six pairs and the systems: Pearson r / RMSE / slope / intercept; median slope of the learned on the '
+             'true mobility law (see the mobility table).', '',
+             '| model | context | 10T error | σ error | B r / RMSE / slope / intercept | mobility slope |', '|---|---|---|---|---|---|']
+    for k in sorted(g, key=lambda k: (k.split('/')[0], _ctx_key(k.split('/')[1]))):
+        v = g[k]
+        kind, ctx = k.split('/')
+        ms = [m['slope'] for m in v['mobility'] if m]
+        lines.append(f"| {LABELS.get(kind, kind)} | {ctx} | {_fmt(v['err_10T'])} | {_fmt(v['sigma_relerr'])} | {_fmt(v['r'])} / {_fmt(v['rmse'])} / "
+                     f"{_fmt(v['slope'])} / {_fmt(v['intercept'])} | {_fmt(float(np.median(ms))) if ms else '–'} |")
+    f = os.path.join(out, 'oracle_residual.json')
+    return lines + ['']
 
 
 def _gate_section(out):
@@ -226,12 +266,17 @@ def make_tables(out, main=None, ablation=(), name='phosphorylation_family'):
     rows = _load(out, main, ablation)
     dest = os.path.join(RESULTS, name)
     os.makedirs(dest, exist_ok=True)
-    single = {r['system'] for r in rows if r['decoder'] not in ('mlp', 'virial', 'flux_gnn')}
+    single = {r['system'] for r in rows if r['decoder'] not in ('mlp', 'virial', 'flux_gnn', 'family_mobility')}
     note = ('Median over systems and their 4 test trajectories per set (state error of X and Xp at 10T = 200 steps; entropy production error '
             'on t > 0 on the reference states).  Flux against the true force: fraction of hyperedges, pooled over the three sets, every 10th '
             'state of the rollouts.  σ < 0: entropy production with the true force on the rollout states.  Wall time: inference plus '
             'refinement for the functional models, the whole fit for the single-system models.')
-    if name == 'phosphorylation_family':
+    if name == 'phosphorylation_family_mobility':
+        md = ['# Family of phosphorylation cycles with latent excess free energies and a shared mobility law', '',
+              'As the latent family, and every rate constant is multiplied by m_h(c) = 1 / (1 + s_h / K), s_h the total local density, the same '
+              f'law in every system (benchmarks.families.phosphorylation_mobility).  Context: short = the first {getattr(P, "SHORT", 25)} steps '
+              'of one trajectory; 1, 4 or 16 = that many trajectories of 100 steps.', '']
+    elif name == 'phosphorylation_family':
         md = ['# Family of interacting phosphorylation cycles', '',
               f'Test systems with parameters not seen in training.  Context: the first 1, 4 or 16 of the 16 context trajectories of a system '
               f'(100 steps each, ΔG 1–3).', '']
@@ -260,7 +305,7 @@ def make_tables(out, main=None, ablation=(), name='phosphorylation_family'):
         l, r = _table(_groups(rows, single), f'All models on the {len(single)} test systems of the single-system fits', note)
         md += l + ['']
         recs += r
-    keep = lambda x: x['decoder'] in ('mlp', 'virial', 'flux_gnn') and (not x['variant'] or name != 'phosphorylation_family')
+    keep = lambda x: x['decoder'] in ('mlp', 'virial', 'flux_gnn', 'family_mobility') and (not x['variant'] or name != 'phosphorylation_family')
     l, r = _table(_groups([x for x in rows if keep(x)]), 'Functional models on all test systems', note)
     md += l + ['']
     recs += r
@@ -284,14 +329,18 @@ def make_tables(out, main=None, ablation=(), name='phosphorylation_family'):
             md.append(f"| {name} | {ctx[1:]} | {_fmt(v.get('infer_s'))} | {_fmt(v.get('refine50_s'))} | {_fmt(v.get('fit_s'))} |")
         md.append('')
     if name != 'phosphorylation_family':
-        l, r = _virial_table(_groups([x for x in rows if x['decoder'] in ('virial', 'chart-virial', 'chart-virial-const-k', 'virial-gauss-newton')]),
+        l, r = _virial_table(_groups([x for x in rows if x['decoder'] in ('virial', 'chart-virial', 'chart-virial-const-k', 'virial-gauss-newton', 'family_mobility', 'oracle')]),
                              'Virial coefficients, all test systems')
         md += l + ['']
         recs += r
         l, r = _latent_map(out, [t for t in list(main or []) + list(ablation) if not t.startswith('flux')])
         md += l
         recs += r
-        md += _gate_section(out)
+        md += _gate_section(out) + _gate_summary(out)
+        if name == 'phosphorylation_family_mobility':
+            l, r = _mobility_table(_groups(rows), 'Learned against true mobility law, test systems')
+            md += l + ['']
+            recs += r
     open(os.path.join(dest, 'results.md'), 'w').write('\n'.join(md) + '\n')
     keys = []
     for r in recs:

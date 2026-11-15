@@ -99,4 +99,20 @@ def excess_readout(model, d, i, dev, every=20):
         out['chi1'], out['chi2'] = p['chi1'], p['chi2']
     if hasattr(model, 'z'):
         out['code'] = [float(x) for x in model.z.detach().cpu()]
+    if hasattr(P, 'mobility_log_factor') and hasattr(model, 'mobility'):
+        hg = P.hg_of(n)
+        typ = torch.as_tensor(hg.meta['typ'])
+        lm, lt = [], []
+        for t in range(0, Y.shape[1], every):
+            c = Y[:, t]
+            lm.append(torch.log(model.mobility(c.to(dev), cond)).double().cpu())
+            lt.append(P.mobility_log_factor(hg, c))
+        lm, lt = torch.cat(lm), torch.cat(lt)
+        # the state-dependent part only: per hyperedge class the mean over the states and hyperedges is removed (the class constants absorb it)
+        for k in range(int(typ.max()) + 1):
+            lm[:, typ == k] -= lm[:, typ == k].mean()
+            lt[:, typ == k] -= lt[:, typ == k].mean()
+        a, b = lm.reshape(-1).numpy(), lt.reshape(-1).numpy()
+        out['mobility'] = dict(pearson=float(np.corrcoef(a, b)[0, 1]) if a.std() > 1e-12 else None, slope=float(np.polyfit(b, a, 1)[0]),
+                               rmse=float(np.sqrt(np.mean((a - b) ** 2))), std_true=float(b.std()), std_model=float(a.std()))
     return out
