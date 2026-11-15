@@ -11,8 +11,9 @@ from . import phosphorylation as P
 
 LABELS = {'mlp': 'functional chart, MLP decoder', 'virial': 'functional chart, virial decoder', 'flux_gnn': 'same encoder, Flux-GNN decoder',
           'chart': 'single-system chart', 'chart-virial': 'single-system chart-virial', 'chart-const-k': 'single-system chart, constant mobility',
-          'chart-virial-const-k': 'single-system chart-virial, constant mobility', 'crnn_mass_action': 'single-system CRNN (mass action)'}
-ORDER = ['mlp', 'virial', 'flux_gnn', 'chart', 'chart-const-k', 'chart-virial', 'chart-virial-const-k', 'crnn_mass_action']
+          'chart-virial-const-k': 'single-system chart-virial, constant mobility',
+          'virial-gauss-newton': 'single-system virial, Gauss-Newton on the derivative residual (no training)', 'crnn_mass_action': 'single-system CRNN (mass action)'}
+ORDER = ['mlp', 'virial', 'flux_gnn', 'chart', 'chart-const-k', 'chart-virial', 'chart-virial-const-k', 'virial-gauss-newton', 'crnn_mass_action']
 
 
 def _label(dec, refine, variant=''):
@@ -108,7 +109,7 @@ def _excess_table(groups, title):
             continue
         row = dict(model=_label(dec, ref, var), context=ctx, n_systems=len(ex))
         for k in ('chi1', 'chi2'):
-            if all(f'{k}_pred' in e for e in ex):
+            if all(f'{k}_pred' in e and k in e for e in ex):
                 pr, tr = [e[f'{k}_pred'] for e in ex], [e[k] for e in ex]
                 row[f'{k}_r'] = _pearson(pr, tr)
                 row[f'{k}_rmse'] = float(np.sqrt(np.mean((np.array(pr) - np.array(tr)) ** 2)))
@@ -119,6 +120,55 @@ def _excess_table(groups, title):
         keys = ['chi1_r', 'chi1_rmse', 'chi1_slope', 'chi2_r', 'chi2_rmse', 'chi2_slope', 'excess_slope', 'excess_r', 'excess_rmse_rel']
         lines.append(f'| {row["model"]} | {ctx} | ' + ' | '.join(_fmt(row.get(k)) for k in keys) + f' | {len(ex)} |')
         recs.append(dict(table=title, **row))
+    return lines, recs
+
+
+def _virial_table(groups, title):
+    """the recovery of every virial coefficient: pooled over the pairs and the systems, and per pair (Pearson r, RMSE, slope of predicted on true)"""
+    pairs = getattr(P, 'PAIRS', ['XX', 'XXp', 'XE', 'XpXp', 'XpE', 'EE'])
+    head = ['pooled'] + list(pairs)
+    lines = [f'### {title}', '', 'Every coefficient B_ij of the virial form against the true one, over the systems: Pearson r / RMSE / slope of the '
+             'regression of the predicted on the true value; pooled over all pairs, then per pair.', '',
+             '| model | context | ' + ' | '.join(head) + ' | systems |', '|' + '---|' * (len(head) + 3)]
+    recs = []
+    for (dec, var, ref, ctx), rs in groups.items():
+        ex = [r['excess'] for r in rs if r.get('excess') and 'coefficients' in r['excess'] and 'B_true' in r['excess']]
+        if not ex:
+            continue
+        Pr, Tr = np.array([e['coefficients'] for e in ex]), np.array([e['B_true'] for e in ex])
+        cells, row = [], dict(table=title, model=_label(dec, ref, var), context=ctx, n_systems=len(ex))
+        for k, (a, b) in enumerate([(Pr.ravel(), Tr.ravel())] + [(Pr[:, j], Tr[:, j]) for j in range(Pr.shape[1])]):
+            r_, rmse = _pearson(a, b), float(np.sqrt(np.mean((a - b) ** 2)))
+            slope = float(np.polyfit(b, a, 1)[0]) if b.std() > 1e-12 else float('nan')
+            cells.append(f'{_fmt(r_)} / {_fmt(rmse)} / {_fmt(slope)}')
+            row.update({f'{head[k]}_r': r_, f'{head[k]}_rmse': rmse, f'{head[k]}_slope': slope})
+        lines.append(f'| {row["model"]} | {ctx} | ' + ' | '.join(cells) + f' | {len(ex)} |')
+        recs.append(row)
+    return lines, recs
+
+
+def _latent_map(out, tags):
+    """how well a linear map of the code predicts the latent variables (phi, log I): least squares on the codes of the training systems (all 16
+    trajectories), R^2 on the test systems per context size"""
+    lines, recs = [], []
+    for tag in tags:
+        f = os.path.join(out, f'codes_{tag}.json')
+        if not os.path.exists(f):
+            continue
+        d = json.load(open(f))
+        X = lambda rs: np.array([r['code'] + [1.0] for r in rs])
+        Y = lambda rs: np.array([[r['params']['phi'], np.log(r['params']['I'])] for r in rs])
+        W, *_ = np.linalg.lstsq(X(d['train']), Y(d['train']), rcond=None)
+        for ctx in sorted({r['context'] for r in d['test']}, key=_ctx_key):
+            rs = [r for r in d['test'] if r['context'] == ctx]
+            yp, yt = X(rs) @ W, Y(rs)
+            r2 = 1 - ((yp - yt) ** 2).sum(0) / ((yt - yt.mean(0)) ** 2).sum(0)
+            lines.append(f'| {tag} | {ctx} | {_fmt(float(r2[0]))} | {_fmt(float(r2[1]))} | {len(rs)} |')
+            recs.append(dict(table='latent map', run=tag, context=ctx, r2_phi=float(r2[0]), r2_logI=float(r2[1]), n_systems=len(rs)))
+    if lines:
+        lines = ['### A linear map of the code to the latent variables', '',
+                 'Least squares from the code (and a constant) to (phi, log I), fitted on the 176 training systems with 16 trajectories; R² on the '
+                 'test systems.', '', '| run | context | R² phi | R² log I | systems |', '|---|---|---|---|---|'] + lines + ['']
     return lines, recs
 
 
@@ -176,6 +226,14 @@ def make_tables(out, main=None, ablation=(), name='phosphorylation_family'):
             name, ctx = k.split('/')
             md.append(f"| {name} | {ctx[1:]} | {_fmt(v.get('infer_s'))} | {_fmt(v.get('refine50_s'))} | {_fmt(v.get('fit_s'))} |")
         md.append('')
+    if name != 'phosphorylation_family':
+        l, r = _virial_table(_groups([x for x in rows if x['decoder'] in ('virial', 'chart-virial', 'chart-virial-const-k', 'virial-gauss-newton')]),
+                             'Virial coefficients, all test systems')
+        md += l + ['']
+        recs += r
+        l, r = _latent_map(out, [t for t in list(main or []) + list(ablation) if not t.startswith('flux')])
+        md += l
+        recs += r
     open(os.path.join(dest, 'results.md'), 'w').write('\n'.join(md) + '\n')
     keys = []
     for r in recs:

@@ -125,6 +125,61 @@ def ideal_residual(ideal, c, cond, dt):
     return (r / scale[None, None, :, None]).transpose(2, 3).to(c.dtype), shared
 
 
+@torch.no_grad()
+def linearised_virial(ideal, lin, c, cond, dt, iters=8, h=1e-4):
+    """a few Gauss-Newton steps from the ideal fit on the derivative residual of fit_linear, jointly in the virial coefficients and the linear
+    parameters, each step halved until the residual falls (at most 12 times), a cheap estimate of the virial coefficients of the system alone.  ideal: the chart of ideal_residual after its fit; lin: a
+    NeuralChart with excess='virial' and material=False on the same hypergraph.  Jacobians by finite differences in float64.  Returns the packed
+    coefficients (n_coef,)."""
+    hg = ideal.hg
+    B, T1, M = c.shape
+    C = c.double()
+    cond = _repeat({k: v.double() if torch.is_tensor(v) and v.is_floating_point() else v for k, v in cond.items()}, T1)
+    for q, p in zip(lin.linear_parameters(), ideal.linear_parameters()):
+        q.copy_(p)
+    lin.free_energy.B.zero_()
+    om = 1.0 / torch.linalg.vector_norm(C[:, 2:], dim=-1, keepdim=True)
+    y = ((C[:, 2:] - C[:, :-2]) * om).reshape(-1)
+
+    def pred():
+        a, b = lin.rates(C.reshape(B * T1, M), lin.prepare(cond))
+        return (hg.apply_S(_simpson((a - b).reshape(B, T1, hg.H), dt).reshape(-1, hg.H)).reshape(B, T1 - 2, M) * om).reshape(-1)
+    params = [lin.free_energy.B] + list(lin.linear_parameters())
+    for _ in range(iters):
+        p0 = pred()
+        cols = []
+        for p in params:
+            flat = p.view(-1)
+            for i in range(flat.numel()):
+                flat[i] += h
+                cols.append((pred() - p0) / h)
+                flat[i] -= h
+        Jm = torch.stack(cols, 1).cpu()
+        step = torch.linalg.lstsq(Jm, (y - p0)[:, None].cpu(), rcond=1e-10, driver='gelsd').solution[:, 0].to(y.device)   # rank-deficient: gauge
+        if not torch.isfinite(step).all():
+            break
+        base = [p.detach().clone() for p in params]
+        f0 = float(((y - p0) ** 2).sum())
+
+        def put(t):
+            off = 0
+            for p, b0 in zip(params, base):
+                n = p.numel()
+                p.copy_(b0 + t * step[off:off + n].view(p.shape).to(p.dtype))
+                off += n
+        t = 1.0
+        for _ in range(12):
+            put(t)
+            f = float(((y - pred()) ** 2).sum())
+            if math.isfinite(f) and f < f0:
+                break
+            t *= 0.5
+        else:
+            put(0.0)
+            break
+    return lin.free_energy.B.detach().clone()
+
+
 class SetEncoder(nn.Module):
     """DeepSets: u = rho(mean_tokens phi((token - mean) / std)), with phi and rho MLPs (Linear-SiLU-Linear-SiLU-Linear), and the code
     z = (u - m) / s standardised over systems: during training m and s are the statistics of the batch of systems and are tracked as running
@@ -270,15 +325,19 @@ class FunctionalChart(nn.Module):
     neighbours      the tokens also carry the neighbour differences of the log densities and conditions (see tokens)
     material        False: no mobility network g_theta, one constant per hyperedge class (the chart-const-k variant)
     residual        the tokens also carry what the closed-form step with G = 0 leaves unexplained, and its constants (ideal_residual)
+    linearised      with residual: the shared features also carry the virial coefficients of a few Gauss-Newton steps from the ideal fit
+                    (linearised_virial)
     n_in            the number of token features (set by the first fit)"""
 
-    def __init__(s, hypergraph, chemostats=None, code_dim=8, excess=True, hidden=128, neighbours=False, material=True, residual=False, n_in=None):
+    def __init__(s, hypergraph, chemostats=None, code_dim=8, excess=True, hidden=128, neighbours=False, material=True, residual=False,
+                 linearised=False, n_in=None):
         super().__init__()
         s.hg = hypergraph
         s.args = dict(chemostats=chemostats, code_dim=code_dim, excess=excess, hidden=hidden, neighbours=neighbours, material=material,
-                      residual=residual, n_in=n_in)
+                      residual=residual, linearised=linearised, n_in=n_in)
         s.chart = NeuralChart(hypergraph, chemostats=chemostats, excess=excess, site_descriptors=code_dim, material=material)
         s.ideal = NeuralChart(hypergraph, chemostats=chemostats, excess=False, material=False) if residual else None
+        s.lin = NeuralChart(hypergraph, chemostats=chemostats, excess='virial', material=False) if residual and linearised else None
         s.encoder = SetEncoder(n_in, code_dim, hidden) if n_in else None
         s.history = []
 
@@ -303,6 +362,8 @@ class FunctionalChart(nn.Module):
         extra = shared = None
         if s.args.get('residual'):
             extra, shared = ideal_residual(s.ideal, c, cond, dt)
+            if s.args.get('linearised'):
+                shared = torch.cat([shared, linearised_virial(s.ideal, s.lin, c, cond, dt).to(shared.dtype)])
         return tokens(s.chart.free_energy, c, cond, dt, s.args.get('neighbours', False), extra, shared)
 
     def encode(s, trajectories, n_tokens=None, rng=None, raw=False):

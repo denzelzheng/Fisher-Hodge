@@ -226,3 +226,23 @@ def test_residual_tokens_and_short_contexts(chem, systems):
     short = Trajectories(trs[1].c[:1, :6], trs[1].conditions.take(slice(0, 1)), dt=trs[1].dt)
     sc = b.infer(short)
     assert torch.isfinite(sc.rollout(trs[1].c[:, 0], trs[1].conditions, 3)).all()
+
+
+def test_gauss_newton_estimate_of_the_virial_coefficients(chem):
+    from benchmarks.families import phosphorylation_latent as L
+    from neuralchart.functional import ideal_residual, linearised_virial
+    rng = np.random.default_rng(5)
+    p = L.sample_params(rng)
+    U, dG, c0 = L.sample_trajectory(rng, N, 'id')
+    tr = Trajectories(torch.tensor(L.solve(N, p, U, dG, c0, 10))[None], P.conditions(torch.tensor(U)[None], torch.tensor([dG])), dt=P.DT)
+    hg = P.hg_of(N)
+    ideal = NeuralChart(hg, chemostats=chem, excess=False, material=False)
+    lin = NeuralChart(hg, chemostats=chem, excess='virial', material=False)
+    ideal_residual(ideal, tr.c, tr.conditions, tr.dt)
+    b = linearised_virial(ideal, lin, tr.c, tr.conditions, tr.dt)
+    err = float((b - torch.as_tensor(L.true_virial(p))).pow(2).mean().sqrt())
+    assert err < 0.05, err
+    fc = FunctionalChart(hg, chemostats=chem, code_dim=3, excess='virial', material=False, residual=True, linearised=True)
+    x = fc._tokens(tr.c, tr.conditions, tr.dt)
+    base = FunctionalChart(hg, chemostats=chem, code_dim=3, excess='virial', material=False, residual=True)._tokens(tr.c, tr.conditions, tr.dt)
+    assert x.shape[1] == base.shape[1] + 6

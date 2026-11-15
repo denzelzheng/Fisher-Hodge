@@ -47,7 +47,7 @@ def contexts(d, idx, dev, count=None):
 
 def cmd_train(a, dev, log):
     d = P.load(DATA, 'train')
-    N = len(d['params']['chi1'])
+    N = len(next(iter(d['params'].values())))
     tr_idx = range(N - P.N_VAL) if not a.all_systems else range(N)
     val_idx = range(N - P.N_VAL, N)
     systems = contexts(d, tr_idx, dev)
@@ -65,7 +65,8 @@ def cmd_train(a, dev, log):
             m = FunctionalChart.load(os.path.join(OUT, f'{a.init}.pt'), hg, dev).to(dev)
         else:
             m = FunctionalChart(hg, chemostats=P.known_chem_mu0(), code_dim=a.code_dim, excess='virial' if a.decoder == 'virial' else True,
-                                hidden=a.hidden, neighbours=a.neighbours, material=not a.const_k, residual=a.residual).to(dev)
+                                hidden=a.hidden, neighbours=a.neighbours, material=not a.const_k, residual=a.residual,
+                                linearised=a.linearised).to(dev)
         info = m.fit(systems, steps=a.steps, batch=a.batch, lr=a.lr, seed=a.seed, val=val, val_every=a.val_every, log=log, loss=a.loss,
                      budget_s=60 * a.budget_min if a.budget_min else None, context_sizes=sizes)
     m.save(os.path.join(OUT, f'{a.tag}.pt'))
@@ -81,7 +82,7 @@ def load_model(tag, hg, dev):
 
 def cmd_evaluate(a, dev, log):
     d = P.load(DATA, 'train' if a.split == 'val' else 'test')
-    N = len(d['params']['chi1'])
+    N = len(next(iter(d['params'].values())))
     idx = list(_range(a.systems, N)) if a.split == 'test' else [i for i in range(N - P.N_VAL, N)][slice(*map(int, (a.systems or f'0:{P.N_VAL}').split(':')))]
     hg = P.hg_of(d['n'])
     model, meta = load_model(a.tag, hg, dev)
@@ -112,7 +113,7 @@ def cmd_evaluate(a, dev, log):
 
 def cmd_single(a, dev, log):
     d = P.load(DATA, 'train' if a.split == 'val' else 'test')
-    N = len(d['params']['chi1'])
+    N = len(next(iter(d['params'].values())))
     idx = list(_range(a.systems, N)) if a.split == 'test' else list(range(N - P.N_VAL, N))[slice(*map(int, (a.systems or f'0:{P.N_VAL}').split(':')))]
     chem = P.known_chem_mu0()
     res = []
@@ -168,7 +169,7 @@ def cmd_codes(a, dev, log):
         d = P.load(DATA, split)
         hg = P.hg_of(d['n'])
         model, _ = load_model(a.tag, hg, dev)
-        N = len(d['params']['phi' if 'phi' in d['params'] else 'chi1'])
+        N = len(next(iter(d['params'].values())))
         for i in range(N):
             for k in ([16] if split == 'train' else a.contexts):
                 with torch.no_grad():
@@ -190,6 +191,7 @@ def main():
     p.add_argument('--neighbours', action='store_true', help='tokens with neighbour differences')
     p.add_argument('--init', default=None, help='train: continue from this stored functional chart')
     p.add_argument('--residual', action='store_true', help='tokens with what the closed-form step with G = 0 leaves unexplained')
+    p.add_argument('--linearised', action='store_true', help='with --residual: shared features from one Gauss-Newton step')
     p.add_argument('--const_k', action='store_true', help='functional chart without g_theta: one mobility constant per class')
     p.add_argument('--steps', type=int, default=1500)
     p.add_argument('--batch', type=int, default=8)
@@ -204,7 +206,8 @@ def main():
     p.add_argument('--contexts', nargs='+', default=['1', '4', '16'], help="numbers of trajectories, or s for the short context")
     p.add_argument('--refine', type=int, nargs='+', default=[0, 50])
     p.add_argument('--refine_lr', type=float, default=1e-4)
-    p.add_argument('--kind', default='chart', choices=['chart', 'chart-virial', 'chart-const-k', 'chart-virial-const-k', 'crnn_mass_action'])
+    p.add_argument('--kind', default='chart', choices=['chart', 'chart-virial', 'chart-const-k', 'chart-virial-const-k', 'crnn_mass_action',
+                                                       'virial-gauss-newton'])
     p.add_argument('--context', default='4')
     p.add_argument('--main', nargs='*', default=None, help='tables: the tags of the functional models in the main table')
     p.add_argument('--ablation', nargs='*', default=None, help='tables: tags of functional charts with g_theta, shown as an ablation')

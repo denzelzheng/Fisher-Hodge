@@ -229,9 +229,23 @@ SINGLE_CHARTS = {k: VARIANTS[k] for k in ('chart', 'chart-virial', 'chart-const-
 
 
 def fit_single(kind, tr, n, chem_mu0, log=print, seed=0):
-    """fit one single-system model on the context tr (Trajectories); returns the system wrapper with info['time_s']"""
+    """fit one single-system model on the context tr (Trajectories); returns the system wrapper with info['time_s'].
+    virial-gauss-newton: the virial form with one constant per class, its coefficients from Gauss-Newton steps on the derivative residual
+    from the ideal fit (neuralchart.functional.linearised_virial, 30 steps), then the closed-form step for the constants; no gradient training"""
     t0 = time.time()
     dev = tr.c.device
+    if kind == 'virial-gauss-newton':
+        from neuralchart.functional import fit_constants, ideal_residual, linearised_virial
+        hg = P.hg_of(n)
+        m = NeuralChart(hg, chemostats=chem_mu0, excess='virial', material=False).to(dev)
+        ideal = NeuralChart(hg, chemostats=chem_mu0, excess=False, material=False).to(dev)
+        m.dt.fill_(tr.dt)
+        ideal_residual(ideal, tr.c, tr.conditions, tr.dt)
+        linearised_virial(ideal, m, tr.c, tr.conditions, tr.dt, iters=30)
+        lf = fit_constants(m, tr.c, tr.conditions, tr.dt)
+        m.eval()
+        m.accelerate()
+        return ChartSystem(m, dict(linear_fit=lf, time_s=time.time() - t0))
     if kind in SINGLE_CHARTS:
         m = NeuralChart(P.hg_of(n), chemostats=chem_mu0, **SINGLE_CHARTS[kind]).to(dev)
         info = m.fit(tr, seed=seed, log=log)
