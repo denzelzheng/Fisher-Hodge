@@ -10,8 +10,9 @@ from ..common import RESULTS
 from . import phosphorylation as P
 
 LABELS = {'mlp': 'functional chart, MLP decoder', 'virial': 'functional chart, virial decoder', 'flux_gnn': 'same encoder, Flux-GNN decoder',
-          'chart': 'single-system chart', 'chart-virial': 'single-system chart-virial', 'crnn_mass_action': 'single-system CRNN (mass action)'}
-ORDER = ['mlp', 'virial', 'flux_gnn', 'chart', 'chart-virial', 'crnn_mass_action']
+          'chart': 'single-system chart', 'chart-virial': 'single-system chart-virial', 'chart-const-k': 'single-system chart, constant mobility',
+          'chart-virial-const-k': 'single-system chart-virial, constant mobility', 'crnn_mass_action': 'single-system CRNN (mass action)'}
+ORDER = ['mlp', 'virial', 'flux_gnn', 'chart', 'chart-const-k', 'chart-virial', 'chart-virial-const-k', 'crnn_mass_action']
 
 
 def _label(dec, refine, variant=''):
@@ -121,7 +122,7 @@ def make_tables(out, main=None, ablation=()):
     rows = _load(out, main, ablation)
     dest = os.path.join(RESULTS, 'phosphorylation_family')
     os.makedirs(dest, exist_ok=True)
-    single = {r['system'] for r in rows if r['decoder'] in ('chart', 'chart-virial', 'crnn_mass_action')}
+    single = {r['system'] for r in rows if r['decoder'] not in ('mlp', 'virial', 'flux_gnn')}
     note = ('Median over systems and their 4 test trajectories per set (state error of X and Xp at 10T = 200 steps; entropy production error '
             'on t > 0 on the reference states).  Flux against the true force: fraction of hyperedges, pooled over the three sets, every 10th '
             'state of the rollouts.  σ < 0: entropy production with the true force on the rollout states.  Wall time: inference plus '

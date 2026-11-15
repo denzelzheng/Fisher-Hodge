@@ -16,7 +16,7 @@ import torch.nn.functional as Fn
 
 from neuralchart import NeuralChart, fast
 from neuralchart.baselines import FluxGNN
-from neuralchart.chart import RTOL
+from neuralchart.chart import RTOL, VARIANTS
 from neuralchart.data import Conditions, Trajectories
 from neuralchart.fit import rollout, train
 from neuralchart.functional import SetEncoder, _with_code, projected_residual, tokens, CONTEXT_SIZES
@@ -213,12 +213,16 @@ class CRNNSystem:
         return s.model.rates(c, dict(cond))
 
 
+# the single-system charts: the constructor overrides of neuralchart.chart.VARIANTS
+SINGLE_CHARTS = {k: VARIANTS[k] for k in ('chart', 'chart-virial', 'chart-const-k', 'chart-virial-const-k')}
+
+
 def fit_single(kind, tr, n, chem_mu0, log=print, seed=0):
     """fit one single-system model on the context tr (Trajectories); returns the system wrapper with info['time_s']"""
     t0 = time.time()
     dev = tr.c.device
-    if kind in ('chart', 'chart-virial'):
-        m = NeuralChart(P.hg_of(n), chemostats=chem_mu0, excess='virial' if kind == 'chart-virial' else True).to(dev)
+    if kind in SINGLE_CHARTS:
+        m = NeuralChart(P.hg_of(n), chemostats=chem_mu0, **SINGLE_CHARTS[kind]).to(dev)
         info = m.fit(tr, seed=seed, log=log)
         info = {k: v for k, v in info.items() if k in ('linear_fit', 'constants_only', 'train_time_s', 'final_train_loss', 'train_steps_done')}
         info['varpro_steps'] = None

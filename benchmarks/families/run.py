@@ -3,7 +3,7 @@
     python -m benchmarks.families.run generate [--n 8]
     python -m benchmarks.families.run train --decoder mlp|virial|flux_gnn --tag NAME [--code_dim 8 --steps 1500]
     python -m benchmarks.families.run evaluate --tag NAME --split test|val [--contexts 1 4 16 --refine 0 50 --systems 0:32]
-    python -m benchmarks.families.run single --kind chart|chart-virial|crnn_mass_action --context 4 [--systems 0:8]
+    python -m benchmarks.families.run single --kind chart|chart-virial|chart-const-k|chart-virial-const-k|crnn_mass_action --context 4 [--systems 0:8]
     python -m benchmarks.families.run timing --main TAG_MLP TAG_VIRIAL --refine_lr 1e-3
     python -m benchmarks.families.run tables --main TAG_MLP TAG_VIRIAL TAG_FLUX [--ablation TAGS]
 
@@ -178,7 +178,7 @@ def main():
     p.add_argument('--contexts', type=int, nargs='+', default=[1, 4, 16])
     p.add_argument('--refine', type=int, nargs='+', default=[0, 50])
     p.add_argument('--refine_lr', type=float, default=1e-4)
-    p.add_argument('--kind', default='chart', choices=['chart', 'chart-virial', 'crnn_mass_action'])
+    p.add_argument('--kind', default='chart', choices=['chart', 'chart-virial', 'chart-const-k', 'chart-virial-const-k', 'crnn_mass_action'])
     p.add_argument('--context', type=int, default=4)
     p.add_argument('--main', nargs='*', default=None, help='tables: the tags of the functional models in the main table')
     p.add_argument('--ablation', nargs='*', default=None, help='tables: tags of functional charts with g_theta, shown as an ablation')
