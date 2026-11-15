@@ -156,4 +156,6 @@ def test_ldb_rule_ignores_rounding():
 
 def test_every_ablation_is_one_override():
     from neuralchart.chart import VARIANTS
-    assert all(len(v) <= 1 for v in VARIANTS.values()) and VARIANTS['chart'] == {}
+    both = 'chart-virial-const-k'                          # the one variant that combines two overrides
+    assert all(len(v) <= 1 for k, v in VARIANTS.items() if k != both) and VARIANTS['chart'] == {}
+    assert VARIANTS[both] == {**VARIANTS['chart-virial'], **VARIANTS['chart-const-k']}
