@@ -7,6 +7,9 @@
     python -m benchmarks.families.run timing --main TAG_MLP TAG_VIRIAL --refine_lr 1e-3
     python -m benchmarks.families.run tables --main TAG_MLP TAG_VIRIAL TAG_FLUX [--ablation TAGS]
 
+Every command takes --family phosphorylation (default) or phosphorylation_latent; context sizes are numbers of trajectories or s (the short
+context of the latent family).
+
 Data: $NC_FAMILY_DATA (default <repo>/data/phosphorylation_family); outputs: $NC_FAMILY_OUT (default <repo>/runs/phosphorylation_family).
 The last N_VAL training systems are held out from training and used for every design choice; the test systems are used only for the final
 tables.
@@ -131,7 +134,8 @@ def cmd_single(a, dev, log):
 
 def cmd_timing(a, dev, log):
     """wall time per new system with the GPU otherwise idle, on test system 0: inference (median of three after one warm-up) and 50
-    refinement steps of the functional charts in --main, and one single-system chart and CRNN fit on a context of 4"""
+    refinement steps of the functional charts in --main for every context of --contexts, and the single-system fits of --timing_kinds on
+    the context --context"""
     import torch as T
     d = P.load(DATA, 'test')
     hg = P.hg_of(d['n'])
@@ -153,12 +157,12 @@ def cmd_timing(a, dev, log):
             T.cuda.synchronize()
             out[f'{tag}/c{k}'] = dict(infer_s=float(np.median(ts[1:])), refine50_s=time.time() - t0 if hasattr(sc, 'refine') else None)
             log(tag, k, out[f'{tag}/c{k}'])
-    for kind in ('chart', 'crnn_mass_action'):
-        tr = P.trajectories(d, 'context', 0, 4, dev)
+    for kind in a.timing_kinds:
+        tr = P.trajectories(d, 'context', 0, a.context, dev)
         t0 = time.time()
         fit_single(kind, tr, d['n'], P.known_chem_mu0(), log=lambda *x: None)
-        out[f'{kind}/c4'] = dict(fit_s=time.time() - t0)
-        log(kind, out[f'{kind}/c4'])
+        out[f'{kind}/c{a.context}'] = dict(fit_s=time.time() - t0)
+        log(kind, out[f'{kind}/c{a.context}'])
     json.dump(out, open(os.path.join(OUT, 'timing_idle.json'), 'w'), indent=1)
 
 
@@ -209,6 +213,7 @@ def main():
     p.add_argument('--kind', default='chart', choices=['chart', 'chart-virial', 'chart-const-k', 'chart-virial-const-k', 'crnn_mass_action',
                                                        'virial-gauss-newton'])
     p.add_argument('--context', default='4')
+    p.add_argument('--timing_kinds', nargs='*', default=['chart', 'crnn_mass_action'], help='timing: the single-system fits to time')
     p.add_argument('--main', nargs='*', default=None, help='tables: the tags of the functional models in the main table')
     p.add_argument('--ablation', nargs='*', default=None, help='tables: tags of functional charts with g_theta, shown as an ablation')
     p.add_argument('--device', default='cuda')

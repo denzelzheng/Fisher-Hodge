@@ -16,6 +16,11 @@ LABELS = {'mlp': 'functional chart, MLP decoder', 'virial': 'functional chart, v
 ORDER = ['mlp', 'virial', 'flux_gnn', 'chart', 'chart-const-k', 'chart-virial', 'chart-virial-const-k', 'virial-gauss-newton', 'crnn_mass_action']
 
 
+# the labels of the ablation runs (functional charts that differ from the main model in one choice)
+VARIANT_LABELS = {'nores_virial': ', no residual features', 'res_virial': ', residual features without the Gauss-Newton estimate',
+                  'long_virial': ', with g_θ', 'long_mlp': ', with g_θ'}
+
+
 def _label(dec, refine, variant=''):
     if dec in ('mlp', 'virial'):
         return f'{LABELS[dec]}{variant}, {refine} steps'
@@ -30,7 +35,7 @@ def _load(out, main, ablation=()):
         d = json.load(open(f))
         if os.path.basename(f).startswith('eval_') and main is not None and d['tag'] not in main and d['tag'] not in ablation:
             continue
-        variant = ', with g_θ' if d['tag'] in ablation else ''
+        variant = VARIANT_LABELS.get(d['tag'], ', with g_θ') if d['tag'] in ablation else ''
         for r in d['results']:
             rows.append(dict(r, decoder=d['decoder'], tag=d['tag'], variant=variant))
     return rows
@@ -172,6 +177,51 @@ def _latent_map(out, tags):
     return lines, recs
 
 
+def _gate_section(out):
+    """the checks made before any encoder training (held-out training systems): the single-system chart-virial with constant mobility on the
+    short context against 16 trajectories, the true virial coefficients with closed-form constants, and the projected derivative residual
+    with the true coefficients and with G = 0"""
+    lines = []
+    fs = sorted(glob.glob(os.path.join(out, 'single_chart-virial-const-k_val_*.json')))
+    if fs:
+        by = {}
+        for f in fs:
+            for r in json.load(open(f))['results']:
+                e = r['excess']
+                by.setdefault(r['context'], []).append((np.median([x for v in r['sets'].values() for x in v['err_10T']]),
+                                                        np.sqrt(np.mean((np.array(e['coefficients']) - np.array(e['B_true'])) ** 2))))
+        lines += ['### Gate (a): single-system chart-virial with constant mobility, held-out systems', '',
+                  'Median over systems of the median 10T error over the three test sets, and of the RMSE of the six virial coefficients.', '',
+                  '| context | 10T error | coefficient RMSE | systems |', '|---|---|---|---|']
+        for c in sorted(by, key=_ctx_key):
+            v = np.array(by[c])
+            lines.append(f'| {c} | {_fmt(float(np.median(v[:, 0])))} | {_fmt(float(np.median(v[:, 1])))} | {len(v)} |')
+        lines.append('')
+    f = os.path.join(out, 'gate_oracle.json')
+    if os.path.exists(f):
+        g = json.load(open(f))
+        by = {}
+        for k, v in g.items():
+            by.setdefault(k.split('/')[1], []).append(np.median(list(v['err'].values())))
+        lines += ['### Gate (b): the true virial coefficients, constants from the closed-form step on the context, held-out systems', '',
+                  '| context | median 10T error | largest | systems |', '|---|---|---|---|']
+        for c in sorted(by, key=_ctx_key):
+            lines.append(f'| {c} | {_fmt(float(np.median(by[c])))} | {_fmt(float(np.max(by[c])))} | {len(by[c])} |')
+        lines.append('')
+    f = os.path.join(out, 'oracle_residual.json')
+    if os.path.exists(f):
+        g = json.load(open(f))
+        lines += ['### Projected derivative residual on the 16 held-out systems (median)', '',
+                  '| coefficients | context | residual |', '|---|---|---|'] + [f"| {k.split('/')[0]} | {k.split('/')[1]} | {_fmt(v['median'])} |" for k, v in g.items()]
+        for t in sorted(glob.glob(os.path.join(out, '*.train.json'))):
+            d = json.load(open(t))
+            h = d['info'].get('history') or []
+            if h:
+                lines.append(f"| functional run {os.path.basename(t)[:-11]} (last logged held-out value) | 4 | {_fmt(h[-1]['val'])} |")
+        lines.append('')
+    return lines
+
+
 def make_tables(out, main=None, ablation=(), name='phosphorylation_family'):
     rows = _load(out, main, ablation)
     dest = os.path.join(RESULTS, name)
@@ -181,9 +231,15 @@ def make_tables(out, main=None, ablation=(), name='phosphorylation_family'):
             'on t > 0 on the reference states).  Flux against the true force: fraction of hyperedges, pooled over the three sets, every 10th '
             'state of the rollouts.  σ < 0: entropy production with the true force on the rollout states.  Wall time: inference plus '
             'refinement for the functional models, the whole fit for the single-system models.')
-    md = ['# Family of interacting phosphorylation cycles', '',
-          f'Test systems with parameters not seen in training.  Context: the first 1, 4 or 16 of the 16 context trajectories of a system '
-          f'(100 steps each, ΔG 1–3).', '']
+    if name == 'phosphorylation_family':
+        md = ['# Family of interacting phosphorylation cycles', '',
+              f'Test systems with parameters not seen in training.  Context: the first 1, 4 or 16 of the 16 context trajectories of a system '
+              f'(100 steps each, ΔG 1–3).', '']
+    else:
+        md = ['# Family of phosphorylation cycles with latent excess free energies', '',
+              'Every system has a full 3 × 3 virial matrix generated by a crowding fraction and an ionic strength (benchmarks.families.'
+              'phosphorylation_latent).  Test systems with latent values and kinetic factors not seen in training.  Context: short = the first '
+              f'{getattr(P, "SHORT", 25)} steps of one trajectory; 1, 4 or 16 = that many trajectories of 100 steps (ΔG 1–3).', '']
     setup = []
     for tag in list(main or []) + list(ablation):
         f = os.path.join(out, f'{tag}.train.json')
@@ -204,7 +260,8 @@ def make_tables(out, main=None, ablation=(), name='phosphorylation_family'):
         l, r = _table(_groups(rows, single), f'All models on the {len(single)} test systems of the single-system fits', note)
         md += l + ['']
         recs += r
-    l, r = _table(_groups([x for x in rows if x['decoder'] in ('mlp', 'virial', 'flux_gnn') and not x['variant']]), 'Functional models on all test systems', note)
+    keep = lambda x: x['decoder'] in ('mlp', 'virial', 'flux_gnn') and (not x['variant'] or name != 'phosphorylation_family')
+    l, r = _table(_groups([x for x in rows if keep(x)]), 'Functional models on all test systems', note)
     md += l + ['']
     recs += r
     l, r = _excess_table(_groups([x for x in rows if x['decoder'] in ('mlp', 'virial') and not x['variant']]),
@@ -234,6 +291,7 @@ def make_tables(out, main=None, ablation=(), name='phosphorylation_family'):
         l, r = _latent_map(out, [t for t in list(main or []) + list(ablation) if not t.startswith('flux')])
         md += l
         recs += r
+        md += _gate_section(out)
     open(os.path.join(dest, 'results.md'), 'w').write('\n'.join(md) + '\n')
     keys = []
     for r in recs:
