@@ -52,6 +52,8 @@ VARIANTS = {
 }
 ABLATIONS = {
     'chart-const-k': 'g_theta: one constant omega per hyperedge class',
+    'chart-virial': 'the excess network: G is the quadratic form x^T B x / 2 with learned coefficients B',
+    'chart-virial-const-k': 'the excess network and g_theta: G is x^T B x / 2 and the mobility is one constant per hyperedge class',
     'chart-given-mu0': 'nothing: it adds the standard potentials of the internal species (oracle-type information)',
     'chart-zero-init': 'the closed-form NNLS start: omega starts at 1',
     'chart-no-projection': 'the variable projection between the NNLS and the rollouts',
