@@ -129,6 +129,21 @@ def make_tables(out, main=None, ablation=()):
     md = ['# Family of interacting phosphorylation cycles', '',
           f'Test systems with parameters not seen in training.  Context: the first 1, 4 or 16 of the 16 context trajectories of a system '
           f'(100 steps each, ΔG 1–3).', '']
+    setup = []
+    for tag in list(main or []) + list(ablation):
+        f = os.path.join(out, f'{tag}.train.json')
+        if os.path.exists(f):
+            t = json.load(open(f))
+            a, info = t['args'], t['info']
+            setup.append(f"| {tag} | {a['decoder']} | {'none (one constant per class)' if a.get('const_k') else 'g_θ'} | {a['code_dim']} | "
+                         f"{'yes' if a.get('neighbours') else 'no'} | {a.get('loss', 'relative')} | {info['steps']} | {info['time_s'] / 60:.0f} | "
+                         f"{_fmt(info['history'][-1]['val']) if info.get('history') else '–'} |")
+    if setup:
+        md += ['### Trained models', '',
+               '176 training systems, 16 held out.  Held-out residual: median projected derivative residual of the held-out systems with 4 '
+               'context trajectories (for the Flux-GNN decoder, its derivative residual).', '',
+               '| run | decoder | mobility network | code dimension | neighbour tokens | loss | steps | minutes | held-out residual |',
+               '|---|---|---|---|---|---|---|---|---|'] + setup + ['']
     recs = []
     if single:
         l, r = _table(_groups(rows, single), f'All models on the {len(single)} test systems of the single-system fits', note)

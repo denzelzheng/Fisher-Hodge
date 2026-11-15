@@ -4,7 +4,8 @@
     python -m benchmarks.families.run train --decoder mlp|virial|flux_gnn --tag NAME [--code_dim 8 --steps 1500]
     python -m benchmarks.families.run evaluate --tag NAME --split test|val [--contexts 1 4 16 --refine 0 50 --systems 0:32]
     python -m benchmarks.families.run single --kind chart|chart-virial|crnn_mass_action --context 4 [--systems 0:8]
-    python -m benchmarks.families.run tables --main TAG_MLP TAG_VIRIAL TAG_FLUX
+    python -m benchmarks.families.run timing --main TAG_MLP TAG_VIRIAL --refine_lr 1e-3
+    python -m benchmarks.families.run tables --main TAG_MLP TAG_VIRIAL TAG_FLUX [--ablation TAGS]
 
 Data: $NC_FAMILY_DATA (default <repo>/data/phosphorylation_family); outputs: $NC_FAMILY_OUT (default <repo>/runs/phosphorylation_family).
 The last N_VAL training systems are held out from training and used for every design choice; the test systems are used only for the final
@@ -119,9 +120,42 @@ def cmd_single(a, dev, log):
               open(os.path.join(OUT, f'single_{a.kind}_{a.split}_c{a.context}_{idx[0]}_{idx[-1]}.json'), 'w'), default=str)
 
 
+def cmd_timing(a, dev, log):
+    """wall time per new system with the GPU otherwise idle, on test system 0: inference (median of three after one warm-up) and 50
+    refinement steps of the functional charts in --main, and one single-system chart and CRNN fit on a context of 4"""
+    import torch as T
+    d = P.load(DATA, 'test')
+    hg = P.hg_of(d['n'])
+    out = {}
+    for tag in a.main or []:
+        m, _ = load_model(tag, hg, dev)
+        for k in a.contexts:
+            tr = P.trajectories(d, 'context', 0, k, dev)
+            ts = []
+            for _ in range(4):
+                T.cuda.synchronize()
+                t0 = time.time()
+                sc = m.infer(tr)
+                T.cuda.synchronize()
+                ts.append(time.time() - t0)
+            t0 = time.time()
+            if hasattr(sc, 'refine'):
+                sc.refine(tr, 50, lr=a.refine_lr)
+            T.cuda.synchronize()
+            out[f'{tag}/c{k}'] = dict(infer_s=float(np.median(ts[1:])), refine50_s=time.time() - t0 if hasattr(sc, 'refine') else None)
+            log(tag, k, out[f'{tag}/c{k}'])
+    for kind in ('chart', 'crnn_mass_action'):
+        tr = P.trajectories(d, 'context', 0, 4, dev)
+        t0 = time.time()
+        fit_single(kind, tr, d['n'], P.known_chem_mu0(), log=lambda *x: None)
+        out[f'{kind}/c4'] = dict(fit_s=time.time() - t0)
+        log(kind, out[f'{kind}/c4'])
+    json.dump(out, open(os.path.join(OUT, 'timing_idle.json'), 'w'), indent=1)
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument('cmd', choices=['generate', 'train', 'evaluate', 'single', 'tables'])
+    p.add_argument('cmd', choices=['generate', 'train', 'evaluate', 'single', 'tables', 'timing'])
     p.add_argument('--n', type=int, default=8)
     p.add_argument('--decoder', default='mlp', choices=['mlp', 'virial', 'flux_gnn'])
     p.add_argument('--tag', default=None)
@@ -161,7 +195,7 @@ def main():
     dev = torch.device(a.device)
     if dev.type == 'cuda':
         assert torch.cuda.is_available()
-    {'train': cmd_train, 'evaluate': cmd_evaluate, 'single': cmd_single}[a.cmd](a, dev, log)
+    {'train': cmd_train, 'evaluate': cmd_evaluate, 'single': cmd_single, 'timing': cmd_timing}[a.cmd](a, dev, log)
 
 
 if __name__ == '__main__':
