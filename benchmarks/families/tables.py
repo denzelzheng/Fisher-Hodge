@@ -146,6 +146,16 @@ def make_tables(out, main=None, ablation=()):
                              f'Excess free energy on the {len(single)} test systems of the single-system fits')
         md += l + ['']
         recs += r
+    tf = os.path.join(out, 'timing_idle.json')
+    if os.path.exists(tf):
+        t = json.load(open(tf))
+        md += ['### Wall time per new system on an otherwise idle GPU (test system 0)', '',
+               'The wall times in the tables above were measured while up to twelve jobs shared the GPU.  Here one process ran alone.', '',
+               '| model | context | inference (s) | 50 refinement steps (s) | fit from scratch (s) |', '|---|---|---|---|---|']
+        for k, v in t.items():
+            name, ctx = k.split('/')
+            md.append(f"| {name} | {ctx[1:]} | {_fmt(v.get('infer_s'))} | {_fmt(v.get('refine50_s'))} | {_fmt(v.get('fit_s'))} |")
+        md.append('')
     open(os.path.join(dest, 'results.md'), 'w').write('\n'.join(md) + '\n')
     keys = []
     for r in recs:
