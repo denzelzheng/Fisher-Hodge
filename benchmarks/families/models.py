@@ -2,8 +2,8 @@
 
 functional Flux-GNN   the set encoder of neuralchart.functional and the Flux-GNN of benchmarks.reaction_networks (neuralchart.baselines.FluxGNN),
                       which reads the code z as hyperedge descriptors.  Both are trained across the training systems on the derivative
-                      residual of the context (Simpson rule, as the functional chart, but with no closed-form step: every rate comes from
-                      the network).
+                      residual of the context (Simpson rule and the logarithm of the residual, as the functional chart, but with no closed-form
+                      step: every rate comes from the network).
 chart, chart-virial   a NeuralChart fitted from scratch on the context of one system (NeuralChart.fit)
 crnn_mass_action      the CRNN of benchmarks.reaction_networks with mass action and a log rate table per hyperedge type, 4000 rollout steps
 """
@@ -68,10 +68,10 @@ class FluxSystem:
 class FunctionalFluxGNN(torch.nn.Module):
     """the set encoder and a Flux-GNN that reads the code, trained across systems on the derivative residual"""
 
-    def __init__(s, hg, code_dim=8, hidden=128, n_in=None, dG_mean=2.0, dG_std=0.6, c_scale=0.6):
+    def __init__(s, hg, code_dim=8, hidden=128, n_in=None, dG_mean=2.0, dG_std=0.6, c_scale=0.6, neighbours=False):
         super().__init__()
         s.hg = hg
-        s.args = dict(code_dim=code_dim, hidden=hidden, n_in=n_in, dG_mean=dG_mean, dG_std=dG_std, c_scale=c_scale)
+        s.args = dict(code_dim=code_dim, hidden=hidden, n_in=n_in, dG_mean=dG_mean, dG_std=dG_std, c_scale=c_scale, neighbours=neighbours)
         f = flux_featurizer(hg, code_dim, dG_mean, dG_std)
         s.gnn = FluxGNN(hg, 1 + 2 + hg.n_species, f.n_edge_sym + 1, f, hidden=64, layers=3, rho_scale=c_scale, step=dict(STEP)).float()
         s.encoder = SetEncoder(n_in, code_dim, hidden) if n_in else None
@@ -84,24 +84,26 @@ class FunctionalFluxGNN(torch.nn.Module):
             s._fe = FreeEnergy(s.hg)
         return s._fe
 
-    def encode(s, tr, n_tokens=None, rng=None):
-        x = tokens(s.free_energy_like(), tr.c, tr.conditions, tr.dt)
+    def encode(s, tr, n_tokens=None, rng=None, raw=False):
+        x = tokens(s.free_energy_like(), tr.c, tr.conditions, tr.dt, s.args['neighbours'])
         if n_tokens is not None and n_tokens < len(x):
             x = x[torch.as_tensor(rng.choice(len(x), n_tokens, replace=False), device=x.device)]
-        return s.encoder(x)
+        u = s.encoder(x)
+        return u if raw else s.encoder.standardise(u[None])[0]
 
-    def fit(s, systems, steps=1500, batch=8, lr=1e-3, n_tokens=4096, seed=0, val=None, val_every=100, log=print):
+    def fit(s, systems, steps=1500, batch=8, lr=1e-3, n_tokens=4096, seed=0, val=None, val_every=100, log=print, budget_s=None, loss='log'):
         rng = np.random.default_rng(seed)
         torch.manual_seed(seed)
+        loss_kind = loss
         dev = systems[0].c.device
         if s.encoder is None:
             tr = systems[0]
-            s.args['n_in'] = tokens(s.free_energy_like(), tr.c[:1, :3], tr.conditions.take(slice(0, 1)), tr.dt).shape[-1]
+            s.args['n_in'] = tokens(s.free_energy_like(), tr.c[:1, :3], tr.conditions.take(slice(0, 1)), tr.dt, s.args['neighbours']).shape[-1]
             s.encoder = SetEncoder(s.args['n_in'], s.args['code_dim'], s.args['hidden']).to(dev)
             g = np.random.default_rng(0)
             xs = []
             for i in g.choice(len(systems), min(32, len(systems)), replace=False):
-                x = tokens(s.free_energy_like(), systems[i].c, systems[i].conditions, systems[i].dt)
+                x = tokens(s.free_energy_like(), systems[i].c, systems[i].conditions, systems[i].dt, s.args['neighbours'])
                 xs.append(x[torch.as_tensor(g.choice(len(x), min(len(x), 8192), replace=False), device=dev)])
             s.encoder.set_normalisation(torch.cat(xs))
         params = list(s.encoder.parameters()) + list(s.gnn.parameters())
@@ -109,22 +111,30 @@ class FunctionalFluxGNN(torch.nn.Module):
         t0 = time.time()
         hist, skipped = [], 0
         for it in range(steps):
+            p = it / steps if budget_s is None else max(it / steps, (time.time() - t0) / budget_s)
+            if p >= 1:
+                log(f'flux-gnn fit: stopped by the time budget at step {it}')
+                break
             for g in opt.param_groups:
-                g['lr'] = 1e-2 * lr + (lr - 1e-2 * lr) * 0.5 * (1 + math.cos(math.pi * it / steps))
+                g['lr'] = 1e-2 * lr + (lr - 1e-2 * lr) * 0.5 * (1 + math.cos(math.pi * p))
             opt.zero_grad(set_to_none=True)
             idx = rng.choice(len(systems), min(batch, len(systems)), replace=False)
-            losses = []
+            subs, us = [], []
             for i in idx:
                 tr = systems[i]
                 k = int(rng.choice([m for m in CONTEXT_SIZES if m <= tr.c.shape[0]]))
                 j = torch.as_tensor(np.sort(rng.choice(tr.c.shape[0], k, replace=False)), device=dev)
-                sub = Trajectories(tr.c[j], tr.conditions.take(j), dt=tr.dt)
-                z = s.encode(sub, n_tokens, rng)
+                subs.append(Trajectories(tr.c[j], tr.conditions.take(j), dt=tr.dt))
+                us.append(s.encode(subs[-1], n_tokens, rng, raw=True))
+            Z = s.encoder.standardise(torch.stack(us), training=True)
+            losses = []
+            for b, sub in enumerate(subs):
+                z = Z[b]
                 loss = projected_residual(s.gnn, sub.c, _with_code(sub.conditions, z, s.hg.V), sub.dt)
                 if not torch.isfinite(loss):
                     skipped += 1
                     continue
-                (loss / len(idx)).backward()
+                ((torch.log(loss) if loss_kind == 'log' else loss) / len(idx)).backward(retain_graph=True)
                 losses.append(float(loss))
             if not losses:
                 continue

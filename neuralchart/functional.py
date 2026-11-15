@@ -65,9 +65,25 @@ def condition_features(cond, hg, B):
     return torch.cat(cols, -1)
 
 
-def tokens(free_energy, c, cond, dt):
-    """the tokens of the trajectories c (B, T + 1, M) under cond, (B (T - 1) V, 2 NS + k): log densities, their central-difference
-    log-derivative, the conditions at the site"""
+def neighbour_matrix(hg, device=None, dtype=None):
+    """L (V, V): the mean over the neighbours of a site minus the value at the site, the neighbours being the sites that a transport hyperedge
+    joins; None when the hypergraph has no transport"""
+    odd = np.asarray(hg.meta.get('odd', np.zeros(hg.H, bool)))
+    if not odd.any():
+        return None
+    et, eh = np.asarray(hg.meta['et'])[odd], np.asarray(hg.meta['eh'])[odd]
+    A = np.zeros((hg.V, hg.V))
+    A[et, eh] = 1.0
+    A[eh, et] = 1.0
+    np.fill_diagonal(A, 0.0)
+    L = A / np.maximum(A.sum(1, keepdims=True), 1.0) - np.diag((A.sum(1) > 0).astype(float))
+    return torch.as_tensor(L, dtype=dtype, device=device)
+
+
+def tokens(free_energy, c, cond, dt, neighbours=False):
+    """the tokens of the trajectories c (B, T + 1, M) under cond, (B (T - 1) V, F): the log densities at the site, their central-difference
+    log-derivative and the conditions at the site; neighbours=True adds the neighbour mean minus the site value of the log densities and of
+    the conditions (neighbour_matrix)"""
     B, T1, M = c.shape
     hg = free_energy.hg
     rho = free_energy.density(c.reshape(B * T1, M)).reshape(B, T1, hg.V, hg.n_species)
@@ -75,23 +91,38 @@ def tokens(free_energy, c, cond, dt):
     d = (lr[:, 2:] - lr[:, :-2]) / (2 * dt)
     x = lr[:, 1:-1]
     k = condition_features(cond, hg, B).to(c.dtype)
-    k = k[:, None].expand(B, T1 - 2, hg.V, k.shape[-1])
-    return torch.cat([x, d, k], -1).reshape(-1, 2 * hg.n_species + k.shape[-1])
+    cols = [x, d, k[:, None].expand(B, T1 - 2, hg.V, k.shape[-1])]
+    L = neighbour_matrix(hg, c.device, c.dtype) if neighbours else None
+    if L is not None:
+        cols += [torch.einsum('uv,btvs->btus', L, x), torch.einsum('uv,bvs->bus', L, k)[:, None].expand(B, T1 - 2, hg.V, k.shape[-1])]
+    out = torch.cat(cols, -1)
+    return out.reshape(-1, out.shape[-1])
 
 
 class SetEncoder(nn.Module):
-    """DeepSets: z = rho(mean_tokens phi((token - mean) / std)); phi and rho are MLPs (Linear-SiLU-Linear-SiLU-Linear)"""
+    """DeepSets: u = rho(mean_tokens phi((token - mean) / std)), with phi and rho MLPs (Linear-SiLU-Linear-SiLU-Linear), and the code
+    z = (u - m) / s standardised over systems: during training m and s are the statistics of the batch of systems and are tracked as running
+    averages, which inference uses.  The mean over many tokens differs little between systems, and the standardisation hands the decoder
+    these differences at unit scale."""
 
-    def __init__(s, n_in, code_dim, hidden=128):
+    def __init__(s, n_in, code_dim, hidden=128, momentum=0.01):
         super().__init__()
         s.phi = MLP(n_in, hidden, hidden)
         s.rho = MLP(hidden, hidden, code_dim)
+        s.momentum = momentum
         s.register_buffer('mean', torch.zeros(n_in))
         s.register_buffer('std', torch.ones(n_in))
+        s.register_buffer('code_mean', torch.zeros(code_dim))
+        s.register_buffer('code_var', torch.ones(code_dim))
 
     def forward(s, x):
+        """the code before standardisation, (d,)"""
         x = (x.float() - s.mean) / s.std
         return s.rho(s.phi(x).mean(0))
+
+    def standardise(s, u, training=False):
+        """the codes z (n, d) of the codes before standardisation u (n, d); training=True uses the statistics of u and updates the running ones"""
+        return nn.functional.batch_norm(u, s.code_mean, s.code_var, training=training and u.shape[0] > 1, momentum=s.momentum, eps=1e-5)
 
     @torch.no_grad()
     def set_normalisation(s, x):
@@ -210,13 +241,15 @@ class FunctionalChart(nn.Module):
     code_dim        the dimension d of the system code
     excess          True: the MLP excess free energy reads z;  'virial': the virial coefficients are B_0 + MLP(z)
     hidden          the width of the encoder
+    neighbours      the tokens also carry the neighbour differences of the log densities and conditions (see tokens)
+    material        False: no mobility network g_theta, one constant per hyperedge class (the chart-const-k variant)
     n_in            the number of token features (set by the first fit)"""
 
-    def __init__(s, hypergraph, chemostats=None, code_dim=8, excess=True, hidden=128, n_in=None):
+    def __init__(s, hypergraph, chemostats=None, code_dim=8, excess=True, hidden=128, neighbours=False, material=True, n_in=None):
         super().__init__()
         s.hg = hypergraph
-        s.args = dict(chemostats=chemostats, code_dim=code_dim, excess=excess, hidden=hidden, n_in=n_in)
-        s.chart = NeuralChart(hypergraph, chemostats=chemostats, excess=excess, site_descriptors=code_dim)
+        s.args = dict(chemostats=chemostats, code_dim=code_dim, excess=excess, hidden=hidden, neighbours=neighbours, material=material, n_in=n_in)
+        s.chart = NeuralChart(hypergraph, chemostats=chemostats, excess=excess, site_descriptors=code_dim, material=material)
         s.encoder = SetEncoder(n_in, code_dim, hidden) if n_in else None
         s.history = []
 
@@ -226,25 +259,30 @@ class FunctionalChart(nn.Module):
 
     def _build_encoder(s, systems):
         tr = systems[0]
-        n_in = tokens(s.chart.free_energy, tr.c[:1, :3], tr.conditions.take(slice(0, 1)), tr.dt).shape[-1]
+        n_in = s._tokens(tr.c[:1, :3], tr.conditions.take(slice(0, 1)), tr.dt).shape[-1]
         s.args['n_in'] = n_in
         s.encoder = SetEncoder(n_in, s.args['code_dim'], s.args['hidden']).to(s.device)
         g = np.random.default_rng(0)
         sample = []
         for i in g.choice(len(systems), min(32, len(systems)), replace=False):
             t = systems[i]
-            x = tokens(s.chart.free_energy, t.c, t.conditions, t.dt)
+            x = s._tokens(t.c, t.conditions, t.dt)
             sample.append(x[torch.as_tensor(g.choice(len(x), min(len(x), 8192), replace=False), device=x.device)])
         s.encoder.set_normalisation(torch.cat(sample))
 
-    def encode(s, trajectories, n_tokens=None, rng=None):
-        """the code z (d,) of the trajectories; n_tokens: a random subset of that many tokens (all by default)"""
+    def _tokens(s, c, cond, dt):
+        return tokens(s.chart.free_energy, c, cond, dt, s.args.get('neighbours', False))
+
+    def encode(s, trajectories, n_tokens=None, rng=None, raw=False):
+        """the code z (d,) of the trajectories, standardised with the running statistics (raw=True: before standardisation); n_tokens: a
+        random subset of that many tokens (all by default)"""
         tr = trajectories
-        x = tokens(s.chart.free_energy, tr.c, tr.conditions, tr.dt)
+        x = s._tokens(tr.c, tr.conditions, tr.dt)
         if n_tokens is not None and n_tokens < len(x):
             rng = rng or np.random.default_rng()
             x = x[torch.as_tensor(rng.choice(len(x), n_tokens, replace=False), device=x.device)]
-        return s.encoder(x)
+        u = s.encoder(x)
+        return u if raw else s.encoder.standardise(u[None])[0]
 
     def networks(s):
         """the shared parameters that training updates: the encoder, the excess free energy (or its coefficient head) and g_theta"""
@@ -266,11 +304,14 @@ class FunctionalChart(nn.Module):
         return loss, zl
 
     def fit(s, systems, steps=STEPS, batch=BATCH, lr=LR, n_tokens=TOKENS, context_sizes=CONTEXT_SIZES, seed=0, val=None, val_every=100,
-            log=print, budget_s=None):
+            log=print, budget_s=None, loss='log'):
         """train on the contexts of the training systems (a list of Trajectories, one per system, all with the same sampling step).  val: a list
-        of Trajectories of held-out systems; their projected residual (all tokens, the given trajectories) is logged every val_every steps."""
+        of Trajectories of held-out systems; their projected residual (all tokens, the given trajectories) is logged every val_every steps.
+        loss: 'log' averages the logarithm of the projected residual over the systems of a batch, so that a system whose residual is already
+        small keeps its weight; 'relative' averages the residual itself.  The closed-form step minimises both."""
         rng = np.random.default_rng(seed)
         torch.manual_seed(seed)
+        loss_kind = loss
         dt = systems[0].dt
         s.chart.dt.fill_(dt)
         if s.encoder is None:
@@ -289,21 +330,27 @@ class FunctionalChart(nn.Module):
                 g['lr'] = 1e-2 * lr + (lr - 1e-2 * lr) * 0.5 * (1 + math.cos(math.pi * p))
             opt.zero_grad(set_to_none=True)
             idx = rng.choice(len(systems), min(batch, len(systems)), replace=False)
-            losses = []
+            subs, us = [], []
             for i in idx:
                 tr = systems[i]
                 k = int(rng.choice([m for m in context_sizes if m <= tr.c.shape[0]]))
                 j = torch.as_tensor(np.sort(rng.choice(tr.c.shape[0], k, replace=False)), device=tr.c.device)
-                sub = Trajectories(tr.c[j], tr.conditions.take(j), dt=tr.dt)
-                z = s.encode(sub, n_tokens, rng)
-                out = s.system_loss(sub, z)
+                subs.append(Trajectories(tr.c[j], tr.conditions.take(j), dt=tr.dt))
+                us.append(s.encode(subs[-1], n_tokens, rng, raw=True))
+            Z = s.encoder.standardise(torch.stack(us), training=True)
+            gZ = torch.zeros_like(Z)
+            losses = []
+            for b, sub in enumerate(subs):
+                out = s.system_loss(sub, Z[b])
                 if out is None:
                     skipped += 1
                     continue
                 loss, zl = out
-                (loss / len(idx)).backward()
-                z.backward(zl.grad)
+                ((torch.log(loss) if loss_kind == 'log' else loss) / len(idx)).backward()
+                gZ[b] = zl.grad
                 losses.append(float(loss))
+            if losses:
+                Z.backward(gZ)
             for q in lin:
                 q.grad = None
             if not losses or not all(torch.isfinite(q.grad).all() for q in params if q.grad is not None):

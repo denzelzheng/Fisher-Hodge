@@ -48,12 +48,14 @@ def cmd_train(a, dev, log):
     hg = P.hg_of(d['n'])
     if a.decoder == 'flux_gnn':
         c = d['context']
-        m = FunctionalFluxGNN(hg, code_dim=a.code_dim, dG_mean=float(c['dG'].mean()), dG_std=float(c['dG'].std()), c_scale=float(c['c'].mean())).to(dev)
-        info = m.fit(systems, steps=a.steps, batch=a.batch, lr=a.lr, seed=a.seed, val=val, log=log)
+        m = FunctionalFluxGNN(hg, code_dim=a.code_dim, neighbours=a.neighbours, dG_mean=float(c['dG'].mean()), dG_std=float(c['dG'].std()), c_scale=float(c['c'].mean())).to(dev)
+        info = m.fit(systems, steps=a.steps, batch=a.batch, lr=a.lr, seed=a.seed, val=val, val_every=a.val_every, log=log, loss=a.loss,
+                     budget_s=60 * a.budget_min if a.budget_min else None)
     else:
         m = FunctionalChart(hg, chemostats=P.known_chem_mu0(), code_dim=a.code_dim, excess='virial' if a.decoder == 'virial' else True,
-                            hidden=a.hidden).to(dev)
-        info = m.fit(systems, steps=a.steps, batch=a.batch, lr=a.lr, seed=a.seed, val=val, log=log)
+                            hidden=a.hidden, neighbours=a.neighbours, material=not a.const_k).to(dev)
+        info = m.fit(systems, steps=a.steps, batch=a.batch, lr=a.lr, seed=a.seed, val=val, val_every=a.val_every, log=log, loss=a.loss,
+                     budget_s=60 * a.budget_min if a.budget_min else None)
     m.save(os.path.join(OUT, f'{a.tag}.pt'))
     json.dump(dict(args=vars(a), info=info), open(os.path.join(OUT, f'{a.tag}.train.json'), 'w'), indent=1)
 
@@ -73,6 +75,7 @@ def cmd_evaluate(a, dev, log):
     model, meta = load_model(a.tag, hg, dev)
     flux = meta['args']['decoder'] == 'flux_gnn'
     refine = [0] if flux else a.refine
+    tag = a.out_tag or f'eval_{a.tag}_{a.split}_{idx[0]}_{idx[-1]}'
     res = []
     for i in idx:
         for k in a.contexts:
@@ -91,9 +94,8 @@ def cmd_evaluate(a, dev, log):
                 e = np.median([x for s in rec['sets'].values() for x in s['err_10T']])
                 log(f'{a.tag} system {i} context {k} refine {r}: median 10T error {e:.3e} infer {rec["infer_time_s"]:.2f}s '
                     f'refine {rec["refine_time_s"]:.1f}s eval {time.time() - t0:.1f}s')
-    tag = a.out_tag or f'eval_{a.tag}_{a.split}_{idx[0]}_{idx[-1]}'
-    json.dump(dict(tag=a.tag, decoder=meta['args']['decoder'], split=a.split, refine_lr=a.refine_lr, results=res),
-              open(os.path.join(OUT, f'{tag}.json'), 'w'))
+                json.dump(dict(tag=a.tag, decoder=meta['args']['decoder'], split=a.split, refine_lr=a.refine_lr, results=res),
+                          open(os.path.join(OUT, f'{tag}.json'), 'w'))
 
 
 def cmd_single(a, dev, log):
@@ -123,10 +125,15 @@ def main():
     p.add_argument('--out_tag', default=None)
     p.add_argument('--code_dim', type=int, default=8)
     p.add_argument('--hidden', type=int, default=128)
+    p.add_argument('--neighbours', action='store_true', help='tokens with neighbour differences')
+    p.add_argument('--const_k', action='store_true', help='functional chart without g_theta: one mobility constant per class')
     p.add_argument('--steps', type=int, default=1500)
     p.add_argument('--batch', type=int, default=8)
     p.add_argument('--lr', type=float, default=1e-3)
     p.add_argument('--seed', type=int, default=0)
+    p.add_argument('--val_every', type=int, default=100)
+    p.add_argument('--loss', default='log', choices=['log', 'relative'])
+    p.add_argument('--budget_min', type=float, default=None, help='train: stop after this many minutes (the schedule follows the time)')
     p.add_argument('--all_systems', action='store_true', help='train on the held-out systems too')
     p.add_argument('--split', default='test', choices=['test', 'val'])
     p.add_argument('--systems', default=None, help='a:b, positions in the split (val: positions among the held-out systems)')
@@ -143,7 +150,8 @@ def main():
     if a.cmd == 'generate':
         return P.generate(DATA, a.n)
     if a.cmd == 'tables':
-        from .tables import make_tables
+        from .tables import make_heldout, make_tables
+        make_heldout(OUT)
         return make_tables(OUT, a.main)
     dev = torch.device(a.device)
     if dev.type == 'cuda':
