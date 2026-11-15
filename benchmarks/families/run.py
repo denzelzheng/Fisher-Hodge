@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 from neuralchart.data import Trajectories
-from neuralchart.functional import FunctionalChart
+from neuralchart.functional import CONTEXT_SIZES, FunctionalChart
 from ..common import ROOT
 from . import phosphorylation as P
 from .evaluate import evaluate_system, excess_readout
@@ -28,6 +28,12 @@ from .models import FunctionalFluxGNN, fit_single
 
 DATA = os.environ.get('NC_FAMILY_DATA') or os.path.join(ROOT, 'data', 'phosphorylation_family')
 OUT = os.environ.get('NC_FAMILY_OUT') or os.path.join(ROOT, 'runs', 'phosphorylation_family')
+RESULTS_NAME = dict(phosphorylation='phosphorylation_family', phosphorylation_latent='phosphorylation_family_latent')
+
+
+def _context(k):
+    """a context size of the command line: 's' (the short context) or a number of trajectories"""
+    return 'short' if k in ('s', 'short') else int(k)
 
 
 def _range(s, n):
@@ -47,19 +53,21 @@ def cmd_train(a, dev, log):
     systems = contexts(d, tr_idx, dev)
     val = contexts(d, val_idx, dev, 4)
     hg = P.hg_of(d['n'])
+    sizes = CONTEXT_SIZES + (((1, P.SHORT),) if hasattr(P, 'SHORT') else ())
     if a.decoder == 'flux_gnn':
         c = d['context']
-        m = FunctionalFluxGNN(hg, code_dim=a.code_dim, neighbours=a.neighbours, dG_mean=float(c['dG'].mean()), dG_std=float(c['dG'].std()), c_scale=float(c['c'].mean())).to(dev)
+        m = FunctionalFluxGNN(hg, code_dim=a.code_dim, neighbours=a.neighbours, dG_mean=float(c['dG'].mean()), dG_std=float(c['dG'].std()),
+                              c_scale=float(c['c'].mean()), residual=a.residual, chemostats=P.known_chem_mu0()).to(dev)
         info = m.fit(systems, steps=a.steps, batch=a.batch, lr=a.lr, seed=a.seed, val=val, val_every=a.val_every, log=log, loss=a.loss,
-                     budget_s=60 * a.budget_min if a.budget_min else None)
+                     budget_s=60 * a.budget_min if a.budget_min else None, context_sizes=sizes)
     else:
         if a.init:                                     # continue the training of a stored model (a new cosine schedule)
             m = FunctionalChart.load(os.path.join(OUT, f'{a.init}.pt'), hg, dev).to(dev)
         else:
             m = FunctionalChart(hg, chemostats=P.known_chem_mu0(), code_dim=a.code_dim, excess='virial' if a.decoder == 'virial' else True,
-                                hidden=a.hidden, neighbours=a.neighbours, material=not a.const_k).to(dev)
+                                hidden=a.hidden, neighbours=a.neighbours, material=not a.const_k, residual=a.residual).to(dev)
         info = m.fit(systems, steps=a.steps, batch=a.batch, lr=a.lr, seed=a.seed, val=val, val_every=a.val_every, log=log, loss=a.loss,
-                     budget_s=60 * a.budget_min if a.budget_min else None)
+                     budget_s=60 * a.budget_min if a.budget_min else None, context_sizes=sizes)
     m.save(os.path.join(OUT, f'{a.tag}.pt'))
     json.dump(dict(args=vars(a), info=info), open(os.path.join(OUT, f'{a.tag}.train.json'), 'w'), indent=1)
 
@@ -153,9 +161,26 @@ def cmd_timing(a, dev, log):
     json.dump(out, open(os.path.join(OUT, 'timing_idle.json'), 'w'), indent=1)
 
 
+def cmd_codes(a, dev, log):
+    """the codes of a functional model: training systems with all 16 trajectories, test systems with every context size of --contexts"""
+    out = {}
+    for split in ('train', 'test'):
+        d = P.load(DATA, split)
+        hg = P.hg_of(d['n'])
+        model, _ = load_model(a.tag, hg, dev)
+        N = len(d['params']['phi' if 'phi' in d['params'] else 'chi1'])
+        for i in range(N):
+            for k in ([16] if split == 'train' else a.contexts):
+                with torch.no_grad():
+                    z = model.encode(P.trajectories(d, 'context', i, k, dev))
+                out.setdefault(split, []).append(dict(system=i, context=k, code=[float(x) for x in z.cpu()], params=P.system_params(d, i)))
+    json.dump(out, open(os.path.join(OUT, f'codes_{a.tag}.json'), 'w'))
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument('cmd', choices=['generate', 'train', 'evaluate', 'single', 'tables', 'timing'])
+    p.add_argument('--family', default='phosphorylation', choices=['phosphorylation', 'phosphorylation_latent'])
+    p.add_argument('cmd', choices=['generate', 'train', 'evaluate', 'single', 'tables', 'timing', 'codes'])
     p.add_argument('--n', type=int, default=8)
     p.add_argument('--decoder', default='mlp', choices=['mlp', 'virial', 'flux_gnn'])
     p.add_argument('--tag', default=None)
@@ -164,6 +189,7 @@ def main():
     p.add_argument('--hidden', type=int, default=128)
     p.add_argument('--neighbours', action='store_true', help='tokens with neighbour differences')
     p.add_argument('--init', default=None, help='train: continue from this stored functional chart')
+    p.add_argument('--residual', action='store_true', help='tokens with what the closed-form step with G = 0 leaves unexplained')
     p.add_argument('--const_k', action='store_true', help='functional chart without g_theta: one mobility constant per class')
     p.add_argument('--steps', type=int, default=1500)
     p.add_argument('--batch', type=int, default=8)
@@ -175,27 +201,32 @@ def main():
     p.add_argument('--all_systems', action='store_true', help='train on the held-out systems too')
     p.add_argument('--split', default='test', choices=['test', 'val'])
     p.add_argument('--systems', default=None, help='a:b, positions in the split (val: positions among the held-out systems)')
-    p.add_argument('--contexts', type=int, nargs='+', default=[1, 4, 16])
+    p.add_argument('--contexts', nargs='+', default=['1', '4', '16'], help="numbers of trajectories, or s for the short context")
     p.add_argument('--refine', type=int, nargs='+', default=[0, 50])
     p.add_argument('--refine_lr', type=float, default=1e-4)
     p.add_argument('--kind', default='chart', choices=['chart', 'chart-virial', 'chart-const-k', 'chart-virial-const-k', 'crnn_mass_action'])
-    p.add_argument('--context', type=int, default=4)
+    p.add_argument('--context', default='4')
     p.add_argument('--main', nargs='*', default=None, help='tables: the tags of the functional models in the main table')
     p.add_argument('--ablation', nargs='*', default=None, help='tables: tags of functional charts with g_theta, shown as an ablation')
     p.add_argument('--device', default='cuda')
     a = p.parse_args()
+    global P
+    from . import use
+    P = use(a.family)                     # also here: run as a script, this module is __main__ and not the package module
+    a.contexts = [_context(k) for k in a.contexts]
+    a.context = _context(a.context)
     os.makedirs(OUT, exist_ok=True)
     log = lambda *x: print(*x, flush=True)
     if a.cmd == 'generate':
         return P.generate(DATA, a.n)
     if a.cmd == 'tables':
         from .tables import make_heldout, make_tables
-        make_heldout(OUT)
-        return make_tables(OUT, a.main, a.ablation or ())
+        make_heldout(OUT, RESULTS_NAME[a.family])
+        return make_tables(OUT, a.main, a.ablation or (), RESULTS_NAME[a.family])
     dev = torch.device(a.device)
     if dev.type == 'cuda':
         assert torch.cuda.is_available()
-    {'train': cmd_train, 'evaluate': cmd_evaluate, 'single': cmd_single, 'timing': cmd_timing}[a.cmd](a, dev, log)
+    {'train': cmd_train, 'evaluate': cmd_evaluate, 'single': cmd_single, 'timing': cmd_timing, 'codes': cmd_codes}[a.cmd](a, dev, log)
 
 
 if __name__ == '__main__':

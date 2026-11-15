@@ -19,7 +19,7 @@ from neuralchart.baselines import FluxGNN
 from neuralchart.chart import RTOL, VARIANTS
 from neuralchart.data import Conditions, Trajectories
 from neuralchart.fit import rollout, train
-from neuralchart.functional import SetEncoder, _with_code, projected_residual, tokens, CONTEXT_SIZES
+from neuralchart.functional import SetEncoder, _with_code, ideal_residual, projected_residual, tokens, CONTEXT_SIZES
 from . import phosphorylation as P
 
 STEP = dict(dt_max=P.DT / 8, theta0=0.5, theta1=0.5, max_sub=2000, t_tol=1e-9)
@@ -68,10 +68,12 @@ class FluxSystem:
 class FunctionalFluxGNN(torch.nn.Module):
     """the set encoder and a Flux-GNN that reads the code, trained across systems on the derivative residual"""
 
-    def __init__(s, hg, code_dim=8, hidden=128, n_in=None, dG_mean=2.0, dG_std=0.6, c_scale=0.6, neighbours=False):
+    def __init__(s, hg, code_dim=8, hidden=128, n_in=None, dG_mean=2.0, dG_std=0.6, c_scale=0.6, neighbours=False, residual=False, chemostats=None):
         super().__init__()
         s.hg = hg
-        s.args = dict(code_dim=code_dim, hidden=hidden, n_in=n_in, dG_mean=dG_mean, dG_std=dG_std, c_scale=c_scale, neighbours=neighbours)
+        s.args = dict(code_dim=code_dim, hidden=hidden, n_in=n_in, dG_mean=dG_mean, dG_std=dG_std, c_scale=c_scale, neighbours=neighbours,
+                      residual=residual, chemostats=chemostats)
+        s.ideal = NeuralChart(hg, chemostats=chemostats, excess=False, material=False) if residual else None
         f = flux_featurizer(hg, code_dim, dG_mean, dG_std)
         s.gnn = FluxGNN(hg, 1 + 2 + hg.n_species, f.n_edge_sym + 1, f, hidden=64, layers=3, rho_scale=c_scale, step=dict(STEP)).float()
         s.encoder = SetEncoder(n_in, code_dim, hidden) if n_in else None
@@ -84,26 +86,33 @@ class FunctionalFluxGNN(torch.nn.Module):
             s._fe = FreeEnergy(s.hg)
         return s._fe
 
+    def _tokens(s, c, cond, dt):
+        extra = shared = None
+        if s.args.get('residual'):
+            extra, shared = ideal_residual(s.ideal, c, cond, dt)
+        return tokens(s.free_energy_like(), c, cond, dt, s.args['neighbours'], extra, shared)
+
     def encode(s, tr, n_tokens=None, rng=None, raw=False):
-        x = tokens(s.free_energy_like(), tr.c, tr.conditions, tr.dt, s.args['neighbours'])
+        x = s._tokens(tr.c, tr.conditions, tr.dt)
         if n_tokens is not None and n_tokens < len(x):
             x = x[torch.as_tensor(rng.choice(len(x), n_tokens, replace=False), device=x.device)]
         u = s.encoder(x)
         return u if raw else s.encoder.standardise(u[None])[0]
 
-    def fit(s, systems, steps=1500, batch=8, lr=1e-3, n_tokens=4096, seed=0, val=None, val_every=100, log=print, budget_s=None, loss='log'):
+    def fit(s, systems, steps=1500, batch=8, lr=1e-3, n_tokens=4096, seed=0, val=None, val_every=100, log=print, budget_s=None, loss='log',
+            context_sizes=CONTEXT_SIZES):
         rng = np.random.default_rng(seed)
         torch.manual_seed(seed)
         loss_kind = loss
         dev = systems[0].c.device
         if s.encoder is None:
             tr = systems[0]
-            s.args['n_in'] = tokens(s.free_energy_like(), tr.c[:1, :3], tr.conditions.take(slice(0, 1)), tr.dt, s.args['neighbours']).shape[-1]
+            s.args['n_in'] = s._tokens(tr.c[:1, :6], tr.conditions.take(slice(0, 1)), tr.dt).shape[-1]
             s.encoder = SetEncoder(s.args['n_in'], s.args['code_dim'], s.args['hidden']).to(dev)
             g = np.random.default_rng(0)
             xs = []
             for i in g.choice(len(systems), min(32, len(systems)), replace=False):
-                x = tokens(s.free_energy_like(), systems[i].c, systems[i].conditions, systems[i].dt, s.args['neighbours'])
+                x = s._tokens(systems[i].c, systems[i].conditions, systems[i].dt)
                 xs.append(x[torch.as_tensor(g.choice(len(x), min(len(x), 8192), replace=False), device=dev)])
             s.encoder.set_normalisation(torch.cat(xs))
         params = list(s.encoder.parameters()) + list(s.gnn.parameters())
@@ -122,9 +131,11 @@ class FunctionalFluxGNN(torch.nn.Module):
             subs, us = [], []
             for i in idx:
                 tr = systems[i]
-                k = int(rng.choice([m for m in CONTEXT_SIZES if m <= tr.c.shape[0]]))
+                sizes = [m for m in context_sizes if (m[0] if isinstance(m, tuple) else m) <= tr.c.shape[0]]
+                m = sizes[int(rng.integers(len(sizes)))]
+                k, w = m if isinstance(m, tuple) else (m, tr.c.shape[1] - 1)
                 j = torch.as_tensor(np.sort(rng.choice(tr.c.shape[0], k, replace=False)), device=dev)
-                subs.append(Trajectories(tr.c[j], tr.conditions.take(j), dt=tr.dt))
+                subs.append(Trajectories(tr.c[j][:, :w + 1], tr.conditions.take(j), dt=tr.dt))
                 us.append(s.encode(subs[-1], n_tokens, rng, raw=True))
             Z = s.encoder.standardise(torch.stack(us), training=True)
             losses = []

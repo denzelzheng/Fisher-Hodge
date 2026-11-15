@@ -166,3 +166,63 @@ def test_neighbour_tokens_and_the_constant_mobility_option(chem, systems):
     sc = fc.infer(trs[1])
     R = sc.rollout(trs[1].c[:, 0], trs[1].conditions, 3)
     assert torch.isfinite(R).all() and (R > 0).all()
+
+
+def test_the_latent_family_generator():
+    from benchmarks.families import phosphorylation_latent as L
+    B = L.virial_matrix(0.2, 0.1)
+    assert np.allclose(B, B.T) and (np.abs(B) > 1e-3).all()                  # every pair has a coefficient
+    phi, I = np.meshgrid(np.linspace(*L.PHI_RANGE, 7), np.exp(np.linspace(*np.log(L.I_RANGE), 7)))
+    for a, b in zip(phi.ravel(), I.ravel()):                                   # the map (phi, I) -> B is locally injective
+        h = 1e-6
+        J = np.stack([(L.true_virial(dict(phi=a + h, I=b)) - L.true_virial(dict(phi=a, I=b))) / h,
+                      (L.true_virial(dict(phi=a, I=b * (1 + h))) - L.true_virial(dict(phi=a, I=b))) / (b * h)], 1)
+        assert np.linalg.matrix_rank(J, tol=1e-6) == 2
+    rng = np.random.default_rng(0)
+    p = L.sample_params(rng)
+    U, dG, c0 = L.sample_trajectory(rng, N, 'id')
+    C = torch.tensor(L.solve(N, p, U, dG, c0, 10))
+    assert (C > 0).all()
+    x = C[3].reshape(3, -1)
+    assert torch.allclose(L.excess_potential(C[3], p).reshape(3, -1), torch.tensor(L.virial_matrix(p['phi'], p['I'])) @ x)
+    tr = Trajectories(C[None], P.conditions(torch.tensor(U)[None], torch.tensor([dG])), dt=P.DT)
+    m = NeuralChart(P.hg_of(N), chemostats=P.known_chem_mu0(), excess='virial', material=False)
+    with torch.no_grad():
+        m.free_energy.B.copy_(torch.as_tensor(L.true_virial(p)))
+    assert fit_constants(m, tr.c, tr.conditions, tr.dt)['residual_theta'] < 1e-4   # the truth is in the chart class
+    short = L.trajectories(dict(context=dict(index=torch.tensor([0]), c=C[None, None], U=torch.tensor(U)[None, None],
+                                             dG=torch.tensor([[dG]]))), 'context', 0, 'short')
+    assert short.c.shape[1] == min(L.SHORT, 10) + 1
+
+
+def test_the_residual_of_the_ideal_fit(chem):
+    from neuralchart.functional import ideal_residual
+    rng = np.random.default_rng(3)
+    p = dict(P.sample_params(rng), chi1=0.0, chi2=0.0)                          # an ideal system: the G = 0 fit explains it
+    Cs, Us, dGs = [], [], []
+    for _ in range(2):
+        U, dG, c0 = P.sample_trajectory(rng, N, 'id')
+        Cs.append(P.solve(N, p, U, dG, c0, 12)); Us.append(U); dGs.append(dG)
+    tr = Trajectories(torch.tensor(np.array(Cs)), P.conditions(torch.tensor(np.array(Us)), torch.tensor(dGs)), dt=P.DT)
+    ideal = NeuralChart(P.hg_of(N), chemostats=chem, excess=False, material=False)
+    r, shared = ideal_residual(ideal, tr.c, tr.conditions, tr.dt)
+    hg = P.hg_of(N)
+    assert r.shape == (2, 11, hg.V, hg.n_species) and shared.shape == (4 + 3,)
+    assert float(r.pow(2).mean().sqrt()) < 1e-2                               # quadrature error only
+    true = P.true_log_k(hg, p)
+    typ = torch.as_tensor(hg.meta['typ'])
+    assert abs(float(shared[0]) - float(true[typ == 0][0])) < 0.05
+
+
+def test_residual_tokens_and_short_contexts(chem, systems):
+    trs = [tr for _, tr in systems]
+    hg = P.hg_of(N)
+    a = FunctionalChart(hg, chemostats=chem, code_dim=3, excess='virial', material=False)
+    b = FunctionalChart(hg, chemostats=chem, code_dim=3, excess='virial', material=False, residual=True)
+    xa, xb = a._tokens(trs[0].c, trs[0].conditions, trs[0].dt), b._tokens(trs[0].c, trs[0].conditions, trs[0].dt)
+    assert xb.shape == (xa.shape[0], xa.shape[1] + hg.n_species + 7)
+    assert torch.allclose(xb[:, :xa.shape[1]], xa)
+    b.fit(trs, steps=2, batch=2, n_tokens=128, context_sizes=((1, 5), 2), log=lambda *x: None)
+    short = Trajectories(trs[1].c[:1, :6], trs[1].conditions.take(slice(0, 1)), dt=trs[1].dt)
+    sc = b.infer(short)
+    assert torch.isfinite(sc.rollout(trs[1].c[:, 0], trs[1].conditions, 3)).all()

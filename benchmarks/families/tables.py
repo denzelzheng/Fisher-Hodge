@@ -57,13 +57,17 @@ def _summary(rs):
     return out
 
 
+def _ctx_key(c):
+    return -1 if c == 'short' else int(c)
+
+
 def _groups(rows, systems=None):
     g = {}
     for r in rows:
         if systems is not None and r['system'] not in systems:
             continue
         g.setdefault((r['decoder'], r.get('variant', ''), r['refine'] if r['refine'] is not None else -1, r['context']), []).append(r)
-    key = lambda k: (ORDER.index(k[0]), k[1], k[2], k[3])
+    key = lambda k: (ORDER.index(k[0]), k[1], k[2], _ctx_key(k[3]))
     return {k: g[k] for k in sorted(g, key=key)}
 
 
@@ -118,9 +122,9 @@ def _excess_table(groups, title):
     return lines, recs
 
 
-def make_tables(out, main=None, ablation=()):
+def make_tables(out, main=None, ablation=(), name='phosphorylation_family'):
     rows = _load(out, main, ablation)
-    dest = os.path.join(RESULTS, 'phosphorylation_family')
+    dest = os.path.join(RESULTS, name)
     os.makedirs(dest, exist_ok=True)
     single = {r['system'] for r in rows if r['decoder'] not in ('mlp', 'virial', 'flux_gnn')}
     note = ('Median over systems and their 4 test trajectories per set (state error of X and Xp at 10T = 200 steps; entropy production error '
@@ -184,7 +188,7 @@ def make_tables(out, main=None, ablation=()):
     return recs
 
 
-def make_heldout(out):
+def make_heldout(out, name='phosphorylation_family'):
     """the design choices on held-out training systems: the refinement learning rate, from the files val_*.json"""
     groups = {}
     for f in sorted(glob.glob(os.path.join(out, 'val_*.json'))):
@@ -198,13 +202,13 @@ def make_heldout(out):
           'Systems held out from training (the last 16 training systems); median over systems and their 4 test trajectories per set.', '',
           '| model | run | refinement lr | context | ' + ' | '.join(c[1] for c in cols) + ' |', '|' + '---|' * (len(cols) + 4)]
     recs = []
-    order = lambda k: (ORDER.index(k[0]), k[1], k[3], str(k[2]), k[4])
+    order = lambda k: (ORDER.index(k[0]), k[1], k[3], str(k[2]), _ctx_key(k[4]))
     for key in sorted(groups, key=order):
         dec, tag, lr, ref, ctx = key
         sm = _summary(groups[key])
         md.append(f'| {_label(dec, ref)} | {tag} | {lr if lr is not None else "–"} | {ctx} | ' + ' | '.join(_fmt(sm[c[0]]) for c in cols) + ' |')
         recs.append(dict(model=_label(dec, ref), run=tag, refine_lr=lr, context=ctx, **{c[0]: sm[c[0]] for c in cols}))
-    dest = os.path.join(RESULTS, 'phosphorylation_family')
+    dest = os.path.join(RESULTS, name)
     os.makedirs(dest, exist_ok=True)
     open(os.path.join(dest, 'heldout.md'), 'w').write('\n'.join(md) + '\n')
     with open(os.path.join(dest, 'heldout.csv'), 'w', newline='') as f:

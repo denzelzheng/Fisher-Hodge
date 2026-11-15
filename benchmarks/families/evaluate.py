@@ -90,9 +90,13 @@ def excess_readout(model, d, i, dev, every=20):
     out = dict(slope=float(np.polyfit(T, L, 1)[0]), pearson=float(np.corrcoef(L, T)[0, 1]) if L.std() > 1e-12 else None,
                rmse_rel=float(np.sqrt(np.mean((L - T) ** 2)) / T.std()))
     coef = model.virial_coefficients() if hasattr(model, 'virial_coefficients') else None
+    out['B_true'] = [float(x) for x in P.true_virial(p)]             # packed upper triangle (X, Xp, E): XX, XXp, XE, XpXp, XpE, EE
     if coef is not None:
         coef = coef.double().tolist()
-        out['coefficients'] = coef                               # packed upper triangle (X, Xp, E): XX, XXp, XE, XpXp, XpE, EE
+        out['coefficients'] = coef
         out['chi1_pred'], out['chi2_pred'] = coef[1], coef[4]
-    out['chi1'], out['chi2'] = p['chi1'], p['chi2']
+    if 'chi1' in p:
+        out['chi1'], out['chi2'] = p['chi1'], p['chi2']
+    if hasattr(model, 'z'):
+        out['code'] = [float(x) for x in model.z.detach().cpu()]
     return out

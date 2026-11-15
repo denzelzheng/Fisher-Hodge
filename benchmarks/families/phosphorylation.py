@@ -97,6 +97,11 @@ def true_log_k(hg, p):
                          math.log(D * p['f_Xp'])], dtype=torch.float64)[typ]
 
 
+def true_virial(p):
+    """the packed coefficients of the second-virial form of the true excess free energy (XX, XXp, XE, XpXp, XpE, EE)"""
+    return np.array([0.0, p['chi1'], 0.0, 0.0, p['chi2'], 0.0])
+
+
 def solve(n, p, U, dG, c0, nsteps):
     """DOP853 (rtol 1e-10, atol 1e-12) in float64, sampled every DT: (nsteps + 1, M)"""
     from scipy.integrate import solve_ivp

@@ -80,10 +80,11 @@ def neighbour_matrix(hg, device=None, dtype=None):
     return torch.as_tensor(L, dtype=dtype, device=device)
 
 
-def tokens(free_energy, c, cond, dt, neighbours=False):
+def tokens(free_energy, c, cond, dt, neighbours=False, extra=None, shared=None):
     """the tokens of the trajectories c (B, T + 1, M) under cond, (B (T - 1) V, F): the log densities at the site, their central-difference
     log-derivative and the conditions at the site; neighbours=True adds the neighbour mean minus the site value of the log densities and of
-    the conditions (neighbour_matrix)"""
+    the conditions (neighbour_matrix).  extra (B, T - 1, V, k) are further features per token, shared (k',) features of the whole system,
+    appended to every token."""
     B, T1, M = c.shape
     hg = free_energy.hg
     rho = free_energy.density(c.reshape(B * T1, M)).reshape(B, T1, hg.V, hg.n_species)
@@ -95,8 +96,33 @@ def tokens(free_energy, c, cond, dt, neighbours=False):
     L = neighbour_matrix(hg, c.device, c.dtype) if neighbours else None
     if L is not None:
         cols += [torch.einsum('uv,btvs->btus', L, x), torch.einsum('uv,bvs->bus', L, k)[:, None].expand(B, T1 - 2, hg.V, k.shape[-1])]
+    if extra is not None:
+        cols.append(extra.to(c.dtype))
+    if shared is not None:
+        cols.append(shared.to(c.dtype).expand(B, T1 - 2, hg.V, shared.shape[-1]))
     out = torch.cat(cols, -1)
     return out.reshape(-1, out.shape[-1])
+
+
+@torch.no_grad()
+def ideal_residual(ideal, c, cond, dt):
+    """the closed-form step with G = 0 (ideal: a NeuralChart without excess free energy and mobility network) on the trajectories c (B, T + 1, M),
+    and what it leaves unexplained: the increment over two sampling steps minus its Simpson integral of the ideal fluxes, at the central times of
+    the tokens, divided per species by the root mean square of the increments of that species, (B, T - 1, V, NS); and the linear parameters of
+    the ideal fit (log class constants, standard potentials) as features of the whole system"""
+    fit_constants(ideal, c, cond, dt)
+    hg = ideal.hg
+    B, T1, M = c.shape
+    C = c.float()
+    ctx = ideal.prepare(_repeat({k: v.float() if torch.is_tensor(v) and v.is_floating_point() else v for k, v in cond.items()}, T1))
+    a, b = ideal.rates(C.reshape(B * T1, M), ctx)
+    pred = hg.apply_S(_simpson((a - b).reshape(B, T1, hg.H), dt).reshape(-1, hg.H)).reshape(B, T1 - 2, M)
+    dC = C[:, 2:] - C[:, :-2]
+    NS, V = hg.n_species, hg.V
+    r = (dC - pred).reshape(B, T1 - 2, NS, V)
+    scale = dC.reshape(B, T1 - 2, NS, V).pow(2).mean((0, 1, 3)).sqrt().clamp_min(1e-12)
+    shared = torch.cat([p.detach().reshape(-1) for p in ideal.linear_parameters()]).to(c.dtype)
+    return (r / scale[None, None, :, None]).transpose(2, 3).to(c.dtype), shared
 
 
 class SetEncoder(nn.Module):
@@ -243,13 +269,16 @@ class FunctionalChart(nn.Module):
     hidden          the width of the encoder
     neighbours      the tokens also carry the neighbour differences of the log densities and conditions (see tokens)
     material        False: no mobility network g_theta, one constant per hyperedge class (the chart-const-k variant)
+    residual        the tokens also carry what the closed-form step with G = 0 leaves unexplained, and its constants (ideal_residual)
     n_in            the number of token features (set by the first fit)"""
 
-    def __init__(s, hypergraph, chemostats=None, code_dim=8, excess=True, hidden=128, neighbours=False, material=True, n_in=None):
+    def __init__(s, hypergraph, chemostats=None, code_dim=8, excess=True, hidden=128, neighbours=False, material=True, residual=False, n_in=None):
         super().__init__()
         s.hg = hypergraph
-        s.args = dict(chemostats=chemostats, code_dim=code_dim, excess=excess, hidden=hidden, neighbours=neighbours, material=material, n_in=n_in)
+        s.args = dict(chemostats=chemostats, code_dim=code_dim, excess=excess, hidden=hidden, neighbours=neighbours, material=material,
+                      residual=residual, n_in=n_in)
         s.chart = NeuralChart(hypergraph, chemostats=chemostats, excess=excess, site_descriptors=code_dim, material=material)
+        s.ideal = NeuralChart(hypergraph, chemostats=chemostats, excess=False, material=False) if residual else None
         s.encoder = SetEncoder(n_in, code_dim, hidden) if n_in else None
         s.history = []
 
@@ -259,7 +288,7 @@ class FunctionalChart(nn.Module):
 
     def _build_encoder(s, systems):
         tr = systems[0]
-        n_in = s._tokens(tr.c[:1, :3], tr.conditions.take(slice(0, 1)), tr.dt).shape[-1]
+        n_in = s._tokens(tr.c[:1, :6], tr.conditions.take(slice(0, 1)), tr.dt).shape[-1]
         s.args['n_in'] = n_in
         s.encoder = SetEncoder(n_in, s.args['code_dim'], s.args['hidden']).to(s.device)
         g = np.random.default_rng(0)
@@ -271,7 +300,10 @@ class FunctionalChart(nn.Module):
         s.encoder.set_normalisation(torch.cat(sample))
 
     def _tokens(s, c, cond, dt):
-        return tokens(s.chart.free_energy, c, cond, dt, s.args.get('neighbours', False))
+        extra = shared = None
+        if s.args.get('residual'):
+            extra, shared = ideal_residual(s.ideal, c, cond, dt)
+        return tokens(s.chart.free_energy, c, cond, dt, s.args.get('neighbours', False), extra, shared)
 
     def encode(s, trajectories, n_tokens=None, rng=None, raw=False):
         """the code z (d,) of the trajectories, standardised with the running statistics (raw=True: before standardisation); n_tokens: a
@@ -307,6 +339,7 @@ class FunctionalChart(nn.Module):
             log=print, budget_s=None, loss='log'):
         """train on the contexts of the training systems (a list of Trajectories, one per system, all with the same sampling step).  val: a list
         of Trajectories of held-out systems; their projected residual (all tokens, the given trajectories) is logged every val_every steps.
+        context_sizes: numbers of trajectories, or (count, steps) for the first `steps` sampling steps of `count` trajectories.
         loss: 'log' averages the logarithm of the projected residual over the systems of a batch, so that a system whose residual is already
         small keeps its weight; 'relative' averages the residual itself.  The closed-form step minimises both."""
         rng = np.random.default_rng(seed)
@@ -333,9 +366,11 @@ class FunctionalChart(nn.Module):
             subs, us = [], []
             for i in idx:
                 tr = systems[i]
-                k = int(rng.choice([m for m in context_sizes if m <= tr.c.shape[0]]))
+                sizes = [m for m in context_sizes if (m[0] if isinstance(m, tuple) else m) <= tr.c.shape[0]]
+                m = sizes[int(rng.integers(len(sizes)))]
+                k, w = m if isinstance(m, tuple) else (m, tr.c.shape[1] - 1)
                 j = torch.as_tensor(np.sort(rng.choice(tr.c.shape[0], k, replace=False)), device=tr.c.device)
-                subs.append(Trajectories(tr.c[j], tr.conditions.take(j), dt=tr.dt))
+                subs.append(Trajectories(tr.c[j][:, :w + 1], tr.conditions.take(j), dt=tr.dt))
                 us.append(s.encode(subs[-1], n_tokens, rng, raw=True))
             Z = s.encoder.standardise(torch.stack(us), training=True)
             gZ = torch.zeros_like(Z)
