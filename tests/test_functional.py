@@ -148,3 +148,21 @@ def test_the_code_reaches_the_excess_potential_of_the_mlp(chem):
     cond = P.conditions(torch.zeros(2, P.hg_of(N).V, dtype=torch.float64), torch.tensor([1.0, 2.0]))
     mu = [fe.correction(c, fc.chart.prepare(_with_code(cond, z, P.hg_of(N).V))) for z in (torch.zeros(3), torch.ones(3))]
     assert not torch.allclose(mu[0], mu[1])
+
+
+def test_neighbour_tokens_and_the_constant_mobility_option(chem, systems):
+    from neuralchart.functional import neighbour_matrix
+    hg = P.hg_of(N)
+    L = neighbour_matrix(hg, dtype=torch.float64)
+    assert torch.allclose(L.sum(1), torch.zeros(hg.V, dtype=torch.float64))
+    assert torch.allclose(torch.diagonal(L), -torch.ones(hg.V, dtype=torch.float64))
+    trs = [tr for _, tr in systems]
+    fc = FunctionalChart(hg, chemostats=chem, code_dim=3, neighbours=True, material=False)
+    x = fc._tokens(trs[0].c, trs[0].conditions, trs[0].dt)
+    assert x.shape[-1] == (2 * hg.n_species + 3) + (hg.n_species + 3)
+    fc.fit(trs, steps=2, batch=3, n_tokens=128, context_sizes=(1,), log=lambda *a: None)
+    assert fc.chart.kinetics.net is None
+    assert float(fc.encoder.code_var.sub(1).abs().sum()) > 0          # the running statistics of the codes were updated
+    sc = fc.infer(trs[1])
+    R = sc.rollout(trs[1].c[:, 0], trs[1].conditions, 3)
+    assert torch.isfinite(R).all() and (R > 0).all()

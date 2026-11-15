@@ -14,20 +14,23 @@ LABELS = {'mlp': 'functional chart, MLP decoder', 'virial': 'functional chart, v
 ORDER = ['mlp', 'virial', 'flux_gnn', 'chart', 'chart-virial', 'crnn_mass_action']
 
 
-def _label(dec, refine):
+def _label(dec, refine, variant=''):
     if dec in ('mlp', 'virial'):
-        return f'{LABELS[dec]}, {refine} steps'
+        return f'{LABELS[dec]}{variant}, {refine} steps'
     return LABELS[dec]
 
 
-def _load(out, main):
+def _load(out, main, ablation=()):
+    """the per-system records of the test files; main: the tags of the functional models of the main tables, ablation: tags of functional
+    charts with the mobility network g_theta (labelled as such)"""
     rows = []
     for f in sorted(glob.glob(os.path.join(out, 'eval_*_test_*.json')) + glob.glob(os.path.join(out, 'single_*_test_*.json'))):
         d = json.load(open(f))
-        if os.path.basename(f).startswith('eval_') and main is not None and d['tag'] not in main:
+        if os.path.basename(f).startswith('eval_') and main is not None and d['tag'] not in main and d['tag'] not in ablation:
             continue
+        variant = ', with g_θ' if d['tag'] in ablation else ''
         for r in d['results']:
-            rows.append(dict(r, decoder=d['decoder'], tag=d['tag']))
+            rows.append(dict(r, decoder=d['decoder'], tag=d['tag'], variant=variant))
     return rows
 
 
@@ -58,8 +61,8 @@ def _groups(rows, systems=None):
     for r in rows:
         if systems is not None and r['system'] not in systems:
             continue
-        g.setdefault((r['decoder'], r['refine'] if r['refine'] is not None else -1, r['context']), []).append(r)
-    key = lambda k: (ORDER.index(k[0]), k[1], k[2])
+        g.setdefault((r['decoder'], r.get('variant', ''), r['refine'] if r['refine'] is not None else -1, r['context']), []).append(r)
+    key = lambda k: (ORDER.index(k[0]), k[1], k[2], k[3])
     return {k: g[k] for k in sorted(g, key=key)}
 
 
@@ -73,9 +76,9 @@ def _table(groups, title, note):
     lines = [f'### {title}', '', note, '', '| model | context | ' + ' | '.join(c[1] for c in COLS) + ' |',
              '|' + '---|' * (len(COLS) + 2)]
     recs = []
-    for (dec, ref, ctx), rs in groups.items():
+    for (dec, var, ref, ctx), rs in groups.items():
         sm = _summary(rs)
-        lab = _label(dec, ref)
+        lab = _label(dec, ref, var)
         lines.append(f'| {lab} | {ctx} | ' + ' | '.join(_fmt(sm[c[0]]) if not isinstance(sm[c[0]], str) else sm[c[0]] for c in COLS) + ' |')
         recs.append(dict(table=title, model=lab, decoder=dec, refine=ref if ref >= 0 else '', context=ctx, **sm))
     return lines, recs
@@ -94,11 +97,11 @@ def _excess_table(groups, title):
              '| model | context | χ1 r | χ1 RMSE | χ1 slope | χ2 r | χ2 RMSE | χ2 slope | excess slope | excess r | excess RMSE / std | systems |',
              '|' + '---|' * 12]
     recs = []
-    for (dec, ref, ctx), rs in groups.items():
+    for (dec, var, ref, ctx), rs in groups.items():
         ex = [r['excess'] for r in rs if r.get('excess')]
         if not ex:
             continue
-        row = dict(model=_label(dec, ref), context=ctx, n_systems=len(ex))
+        row = dict(model=_label(dec, ref, var), context=ctx, n_systems=len(ex))
         for k in ('chi1', 'chi2'):
             if all(f'{k}_pred' in e for e in ex):
                 pr, tr = [e[f'{k}_pred'] for e in ex], [e[k] for e in ex]
@@ -114,8 +117,8 @@ def _excess_table(groups, title):
     return lines, recs
 
 
-def make_tables(out, main=None):
-    rows = _load(out, main)
+def make_tables(out, main=None, ablation=()):
+    rows = _load(out, main, ablation)
     dest = os.path.join(RESULTS, 'phosphorylation_family')
     os.makedirs(dest, exist_ok=True)
     single = {r['system'] for r in rows if r['decoder'] in ('chart', 'chart-virial', 'crnn_mass_action')}
@@ -131,10 +134,10 @@ def make_tables(out, main=None):
         l, r = _table(_groups(rows, single), f'All models on the {len(single)} test systems of the single-system fits', note)
         md += l + ['']
         recs += r
-    l, r = _table(_groups([x for x in rows if x['decoder'] in ('mlp', 'virial', 'flux_gnn')]), 'Functional models on all test systems', note)
+    l, r = _table(_groups([x for x in rows if x['decoder'] in ('mlp', 'virial', 'flux_gnn') and not x['variant']]), 'Functional models on all test systems', note)
     md += l + ['']
     recs += r
-    l, r = _excess_table(_groups([x for x in rows if x['decoder'] != 'flux_gnn' and x['decoder'] != 'crnn_mass_action']),
+    l, r = _excess_table(_groups([x for x in rows if x['decoder'] in ('mlp', 'virial') and not x['variant']]),
                          'Excess free energy, all test systems with a chart decoder')
     md += l + ['']
     recs += r

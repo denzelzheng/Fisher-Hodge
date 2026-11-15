@@ -52,8 +52,11 @@ def cmd_train(a, dev, log):
         info = m.fit(systems, steps=a.steps, batch=a.batch, lr=a.lr, seed=a.seed, val=val, val_every=a.val_every, log=log, loss=a.loss,
                      budget_s=60 * a.budget_min if a.budget_min else None)
     else:
-        m = FunctionalChart(hg, chemostats=P.known_chem_mu0(), code_dim=a.code_dim, excess='virial' if a.decoder == 'virial' else True,
-                            hidden=a.hidden, neighbours=a.neighbours, material=not a.const_k).to(dev)
+        if a.init:                                     # continue the training of a stored model (a new cosine schedule)
+            m = FunctionalChart.load(os.path.join(OUT, f'{a.init}.pt'), hg, dev).to(dev)
+        else:
+            m = FunctionalChart(hg, chemostats=P.known_chem_mu0(), code_dim=a.code_dim, excess='virial' if a.decoder == 'virial' else True,
+                                hidden=a.hidden, neighbours=a.neighbours, material=not a.const_k).to(dev)
         info = m.fit(systems, steps=a.steps, batch=a.batch, lr=a.lr, seed=a.seed, val=val, val_every=a.val_every, log=log, loss=a.loss,
                      budget_s=60 * a.budget_min if a.budget_min else None)
     m.save(os.path.join(OUT, f'{a.tag}.pt'))
@@ -126,6 +129,7 @@ def main():
     p.add_argument('--code_dim', type=int, default=8)
     p.add_argument('--hidden', type=int, default=128)
     p.add_argument('--neighbours', action='store_true', help='tokens with neighbour differences')
+    p.add_argument('--init', default=None, help='train: continue from this stored functional chart')
     p.add_argument('--const_k', action='store_true', help='functional chart without g_theta: one mobility constant per class')
     p.add_argument('--steps', type=int, default=1500)
     p.add_argument('--batch', type=int, default=8)
@@ -143,6 +147,7 @@ def main():
     p.add_argument('--kind', default='chart', choices=['chart', 'chart-virial', 'crnn_mass_action'])
     p.add_argument('--context', type=int, default=4)
     p.add_argument('--main', nargs='*', default=None, help='tables: the tags of the functional models in the main table')
+    p.add_argument('--ablation', nargs='*', default=None, help='tables: tags of functional charts with g_theta, shown as an ablation')
     p.add_argument('--device', default='cuda')
     a = p.parse_args()
     os.makedirs(OUT, exist_ok=True)
@@ -152,7 +157,7 @@ def main():
     if a.cmd == 'tables':
         from .tables import make_heldout, make_tables
         make_heldout(OUT)
-        return make_tables(OUT, a.main)
+        return make_tables(OUT, a.main, a.ablation or ())
     dev = torch.device(a.device)
     if dev.type == 'cuda':
         assert torch.cuda.is_available()
