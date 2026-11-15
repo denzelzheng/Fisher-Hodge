@@ -8,11 +8,11 @@ Test systems with parameters not seen in training.  Context: the first 1, 4 or 1
 
 | run | decoder | mobility network | code dimension | neighbour tokens | loss | steps | minutes | held-out residual |
 |---|---|---|---|---|---|---|---|---|
-| constk_virial | virial | none (one constant per class) | 8 | yes | log | 1058 | 26 | 0.0211 |
 | constk_mlp | mlp | none (one constant per class) | 8 | yes | log | 1460 | 26 | 0.0194 |
+| constk_virial | virial | none (one constant per class) | 8 | yes | log | 1058 | 26 | 0.0211 |
 | long_flux_gnn | flux_gnn | g_θ | 8 | yes | log | 10000 | 15 | 0.0565 |
-| long_virial | virial | g_θ | 8 | yes | log | 3189 | 26 | 0.00494 |
 | long_mlp | mlp | g_θ | 8 | yes | log | 3689 | 26 | 0.00538 |
+| long_virial | virial | g_θ | 8 | yes | log | 3189 | 26 | 0.00494 |
 
 ### All models on the 8 test systems of the single-system fits
 
@@ -53,6 +53,9 @@ Median over systems and their 4 test trajectories per set (state error of X and 
 | single-system chart-virial | 1 | 0.0317 | 0.0425 | 0.044 | 0.629 | 0.535 | 0.57 | 0.0861 | 100/2016 | 0/96 | 856 | 8 |
 | single-system chart-virial | 4 | 0.00318 | 0.00583 | 0.00996 | 0.185 | 0.183 | 0.138 | 0.0328 | 0/2016 | 0/96 | 854 | 8 |
 | single-system chart-virial | 16 | 0.00185 | 0.0042 | 0.00484 | 0.0692 | 0.0734 | 0.0593 | 0.0188 | 0/2016 | 0/96 | 598 | 8 |
+| single-system chart-virial, constant mobility | 1 | 0.0179 | 0.0205 | 0.0189 | 0.11 | 0.0988 | 0.118 | 0.0317 | 0/2016 | 0/96 | 246 | 8 |
+| single-system chart-virial, constant mobility | 4 | 0.00111 | 0.00149 | 0.00162 | 0.0373 | 0.0353 | 0.0372 | 0.00531 | 0/2016 | 0/96 | 250 | 8 |
+| single-system chart-virial, constant mobility | 16 | 4.37e-04 | 4.88e-04 | 9.41e-04 | 0.0206 | 0.02 | 0.02 | 0.00363 | 0/2016 | 0/96 | 246 | 8 |
 | single-system CRNN (mass action) | 1 | 0.114 | 0.102 | 0.156 | 0.527 | 0.402 | 0.509 | 0.262 | 101/2016 | 0/96 | 427 | 8 |
 | single-system CRNN (mass action) | 4 | 0.0815 | 0.0783 | 0.115 | 0.476 | 0.478 | 0.611 | 0.251 | 160/2016 | 0/96 | 472 | 8 |
 | single-system CRNN (mass action) | 16 | 0.0801 | 0.0836 | 0.105 | 0.419 | 0.419 | 0.55 | 0.229 | 140/2016 | 0/96 | 446 | 8 |
@@ -134,6 +137,9 @@ Virial coefficients against the true χ1 (B_X,Xp) and χ2 (B_Xp,E) over the syst
 | single-system chart-virial | 1 | 0.972 | 0.0844 | 0.515 | 0.972 | 0.102 | 0.654 | 0.336 | 0.702 | 0.776 | 8 |
 | single-system chart-virial | 4 | 0.994 | 0.0416 | 0.766 | 0.978 | 0.069 | 0.822 | 0.825 | 0.993 | 0.203 | 8 |
 | single-system chart-virial | 16 | 0.995 | 0.0306 | 0.838 | 0.982 | 0.0608 | 0.853 | 0.925 | 0.996 | 0.106 | 8 |
+| single-system chart-virial, constant mobility | 1 | 0.988 | 0.0419 | 0.814 | 0.988 | 0.0599 | 0.825 | 0.753 | 0.966 | 0.328 | 8 |
+| single-system chart-virial, constant mobility | 4 | 1 | 0.00384 | 0.986 | 0.999 | 0.0149 | 0.957 | 0.963 | 1 | 0.0457 | 8 |
+| single-system chart-virial, constant mobility | 16 | 1 | 0.00355 | 0.99 | 0.999 | 0.0136 | 0.967 | 0.978 | 1 | 0.027 | 8 |
 
 ### Wall time per new system on an otherwise idle GPU (test system 0)
 
