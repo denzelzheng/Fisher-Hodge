@@ -20,19 +20,23 @@ The Neural Chart addresses all three with one structural factorization of the ra
 The hypergraph states which steps exist and their stoichiometry. It does not choose a rate law.
 In many fields the steps are known and the rate law is the hard part.
 
-**Cell metabolism and signalling.** Pathways such as glycolysis and the MAPK cascade are curated in databases such as Reactome and BioModels, which provide the species, the reactions and the stoichiometry.
-Rate laws are often measured in dilute solution, and crowding and interactions between species can change them inside a cell.
+**Transport in mixtures and porous media.** The mesh or the pore network is the hypergraph, with one step per pair of neighbouring cells.
+In a concentrated or multicomponent mixture the flux of a species depends on the gradients of the chemical potentials, and the diffusion coefficients depend on the composition (Krishna and Wesselingh, Chem. Eng. Sci. 52, 861–911, 1997).
+In the chart the non-ideal part of the chemical potential is $\nabla G_\theta$, and the dependence of the mobility on the local state is $g_\theta$.
+
+**Cell metabolism and signalling.** Pathways such as glycolysis and the MAPK cascade are curated in databases such as Reactome (Milacic et al., Nucleic Acids Res. 52, D672–D678, 2024) and BioModels (Malik-Sheriff et al., Nucleic Acids Res. 48, D407–D415, 2020), which provide the species, the reactions and the stoichiometry.
+Rate laws are often measured in dilute solution. Inside a cell, macromolecules occupy 20 to 30% of the volume (Ellis, Trends Biochem. Sci. 26, 597–604, 2001), and crowding and interactions between species change activities and rates (Zhou, Rivas and Minton, Annu. Rev. Biophys. 37, 375–397, 2008).
 In the chart these effects enter through $G_\theta$ and $g_\theta$.
 
 **Batteries and porous electrodes.** The main intercalation reaction, for example $\mathrm{Li}^++e^-+\mathrm{C}_6\rightleftharpoons\mathrm{LiC}_6$, and the transport mesh are known.
-The excess free energy of the solid phase is strongly nonlinear at high lithium content, and the effective diffusivity depends on the pore structure and the local concentration.
+The excess free energy of the solid phase is strongly nonlinear at high lithium content (Bazant, Acc. Chem. Res. 2013), and the effective diffusivity depends on the pore structure and the local concentration. Zhao et al. (Nature 2023) learn the free energy and the reaction kinetics of battery particles from X-ray images.
 $G_\theta$ is local, so it does not include the interface energy of a phase-separating electrode.
 
-**Catalysis and reactor engineering.** For reactions such as ammonia synthesis, microkinetic networks come from quantum-chemical calculations and surface experiments.
+**Catalysis and reactor engineering.** For reactions such as ammonia synthesis, microkinetic networks come from quantum-chemical calculations and surface experiments (Motagamwala and Dumesic, Chem. Rev. 121, 1049–1076, 2021).
 Adsorbate coverage changes the free energy of the surface species, and transport inside catalyst pellets changes the effective rates.
 Both make it hard to carry an ideal rate law to other temperatures, pressures and reactor meshes.
 
-All benchmarks in this repository use simulated data, and these three fields are possible applications that we have not tested.
+All benchmarks in this repository use simulated data, and none of these fields has been tested with experimental data.
 A wrong hypergraph cannot be repaired by the fit (see [Why the hypergraph is an input](#why-the-hypergraph-is-an-input)).
 
 ## The idea: what stays the same when the conditions change
