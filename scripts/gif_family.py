@@ -45,7 +45,7 @@ def main():
     rng = np.random.default_rng([a.seed, a.system, a.n])
     U, dG, c0 = Mo.sample_trajectory(rng, a.n, a.kind)
     ref = Mo.solve(a.n, par, U, dG, c0, a.steps)                                  # (steps + 1, M)
-    cond64 = Conditions(Mo.conditions(torch.tensor(U)[None], torch.tensor([dG]))).to(dev)                # float64, as the data
+    cond64 = Conditions(Mo.conditions(torch.tensor(U, dtype=torch.float64)[None], torch.tensor([dG], dtype=torch.float64))).to(dev)
     cond = Conditions({k: v.float() if torch.is_tensor(v) and v.is_floating_point() else v for k, v in cond64.items()})
     start64 = torch.tensor(c0, dtype=torch.float64, device=dev)[None]
     start = start64.float()
