@@ -64,14 +64,14 @@ def main():
     times['crnn_mass_action'] = sc.info['time_s']
     from benchmarks.reaction_networks import config as RC
     from benchmarks.reaction_networks.models import make_crnn, set_max_sub
-    m = make_crnn(a.n, None, True).to(dev)
+    m = make_crnn(a.n, None, True).to(dev).to(next(sc.model.parameters()).dtype)      # the precision of the trained model
     m.load_state_dict({k: v for k, v in sc.model.state_dict().items() if k in dict(m.named_parameters())}, strict=False)
     fast.accelerate(m, control='sample_err', rtol=RTOL, precision='fp32', step=RC.STEP)
     set_max_sub(m, RC.MAXSUB_EVAL)
     m.eval()
     from neuralchart.fit import rollout
     with torch.no_grad():
-        rolls['crnn_mass_action'] = rollout(m.double(), dict(cond64), start64, a.steps, ctx.dt)[0]
+        rolls['crnn_mass_action'] = rollout(m, dict(cond64), start64, a.steps, ctx.dt)[0]
 
     V, j = a.n * a.n, ['X', 'Xp', 'E'].index(a.species)
     field = lambda R: np.asarray(R, dtype=np.float64).reshape(-1, 3, V)[:, j].reshape(-1, a.n, a.n)
