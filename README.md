@@ -108,6 +108,19 @@ With the drive scaled by 8, FNO and BSMS-GNN exceed the persistence baseline.
 On the MAPK cascade at ATP levels above the training range (3 to 5), the Neural Chart reaches 8.6e-3, FNO reaches 57.5 and BSMS-GNN reaches 1.12.
 The Neural Chart produces no negative concentration and no negative entropy production sample on any benchmark.
 
+The two animations show the same model on transport through porous media, each next to the reference and the baselines.
+On the left the drive is eight times the training drive on a medium not seen in training. On the right the mesh is replaced by a point cloud.
+Negative values are magenta, and the panel title counts the negative cells.
+
+| Drive ×8 on an unseen medium | Point cloud (training conditions) |
+|---|---|
+| ![porous media, drive x8](assets/porous_media_drive_x8.gif) | ![porous media, point cloud](assets/porous_media_point_cloud.gif) |
+
+Tracers that move with each model's own flux show where a model breaks the second law.
+A tracer turns magenta in a cell where the local entropy production is negative or where a step carries flux against the true force.
+
+![Tracers, drive x8](assets/porous_media_track_drive_x8.gif)
+
 The structure generalizes across systems, across geometries and across conditions.
 
 ## The idea
@@ -320,6 +333,10 @@ It is trained on a set of media and evaluated on unseen media, under stronger dr
 | FNO | 0.059 | 0.058 | 0.548 | 0.486 |
 
 All four test sets are on media that were not seen in training.
+
+The animation is the phosphorylation cycle on heterogeneous media, where the hidden medium sets the mobility of every step, under a stronger drive on an unseen medium.
+
+![Phosphorylation cycle on heterogeneous media, strong drive](assets/phosphorylation_heterogeneous_strong_drive.gif)
 The full tables are in [results/phosphorylation_medium_interacting/](results/phosphorylation_medium_interacting/main.md).
 
 The virial coefficient field recovered on unseen media has Pearson $r$ of 0.999 and slope 0.99 to 1.01 against the ground truth.
@@ -357,7 +374,21 @@ The table gives the relative L2 error of the state after 10 training horizons, u
 | Phosphorylation, saturating rate | **9.9e-04** | 0.019 (FNO) | X and Xp at the start × 3 | **0.013** | 0.090 (UDE closure) |
 | Crowded MAPK cascade | **3.0e-03** | 0.021 (CRNN, mass action) | phosphorylated initial states | 0.054 | **0.050** (CRNN, mass action) |
 
-The tables and animations of every benchmark, the baselines and the ablations are in [docs/benchmarks.md](docs/benchmarks.md).
+Three of the benchmarks under a new condition, each next to the reference and the baselines.
+
+The non-ideal Schlögl model with a stripe of high concentration, a scene outside the test sets.
+
+![Non-ideal Schlögl model, a stripe of high concentration, a scene outside the test sets](assets/schlogl_nonideal_stripe.gif)
+
+The phosphorylation cycle with interactions at higher concentrations.
+
+![Phosphorylation cycle with interactions, higher concentrations](assets/phosphorylation_interacting_high_concentration.gif)
+
+The crowded MAPK cascade at a low ATP level.
+
+![Crowded MAPK cascade, low ATP](assets/mapk_crowded_low_atp.gif)
+
+The tables and animations of every benchmark, the tracer animations, the baselines and the ablations are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Composing manifolds
 
