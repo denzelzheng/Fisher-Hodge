@@ -5,7 +5,8 @@ from .model import MasterEquation, FreeEnergy, Mobility, Drive, Context, MLP, fe
 from .chart import NeuralChart, VARIANTS, ABLATIONS
 from .fit import fit_linear, train, rollout
 from .compose import ComposedChart, compose
+from .family import ChartFamily
 from . import fast, integrators, diagnostics
 
-__all__ = ['Hypergraph', 'grid_edge_list', 'Conditions', 'Trajectories', 'NeuralChart', 'VARIANTS', 'ABLATIONS', 'compose', 'ComposedChart', 'MasterEquation',
+__all__ = ['Hypergraph', 'grid_edge_list', 'Conditions', 'Trajectories', 'NeuralChart', 'VARIANTS', 'ABLATIONS', 'compose', 'ComposedChart', 'ChartFamily', 'MasterEquation',
            'FreeEnergy', 'Mobility', 'Drive', 'Context', 'MLP', 'featurizer', 'fit_linear', 'train', 'rollout', 'fast', 'integrators', 'diagnostics']

@@ -282,3 +282,27 @@ def test_the_shared_mobility_family_and_the_family_model(chem):
         assert torch.isfinite(R).all() and (R > 0).all()
     finally:
         models.P = P
+
+
+def test_chart_family_of_the_library(chem, tmp_path):
+    """ChartFamily: one shared mobility network, a NeuralChart per new system without training, and the stored family gives the same chart"""
+    from neuralchart import ChartFamily, NeuralChart
+    from benchmarks.families import phosphorylation_mobility as Mo
+    hg = P.hg_of(N)
+    rng = np.random.default_rng(3)
+    trs = []
+    for _ in range(3):
+        p = Mo.sample_params(rng)
+        U, dG, c0 = Mo.sample_trajectory(rng, N, 'id')
+        C = torch.tensor(Mo.solve(N, p, U, dG, c0, 8))
+        trs.append(Trajectories(C[None], P.conditions(torch.tensor(U)[None], torch.tensor([dG])), dt=P.DT))
+    fam = ChartFamily(hg, chemostats=chem)
+    info = fam.fit(trs[:2], steps=2, batch=2, context_sizes=((1, 5), 1), log=lambda *x: None)
+    assert info['steps'] + info['skipped'] >= 1
+    chart = fam.infer(trs[2])
+    assert isinstance(chart, NeuralChart) and chart.free_energy.virial and 'linear_fit' in chart.family_info
+    R = chart.rollout(trs[2].c[:, 0], trs[2].conditions, 3)
+    assert torch.isfinite(R).all() and (R > 0).all()
+    fam.save(tmp_path / 'family.pt')
+    again = ChartFamily.load(tmp_path / 'family.pt', hg).infer(trs[2])
+    assert torch.allclose(again.free_energy.B, chart.free_energy.B, atol=1e-6)
