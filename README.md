@@ -11,13 +11,16 @@ The shared law is learned once.
 The coefficients of a new system then follow from a Gauss-Newton and closed-form least-squares solve on a short trajectory, in 0.12 seconds and with no training.
 On held-out systems the prediction error is 5.2 to 17.6 times lower than that of the best model trained on one system alone, and the interaction coefficients are recovered at full size.
 
-The same principle extends to new conditions (drive, temperature, potential) and to new media (material the model has not seen), all without retraining.
+A common view holds that building physical structure into a dynamics model ties it to one class of systems.
+The results here show the opposite.
+The same code covers transport through porous media, reaction-diffusion, phosphorylation cycles and a MAPK cascade with 22 species and 20 reactions, and the learned laws transfer to new conditions, new geometries and new systems without retraining.
 
 ![The hypergraph fixes the thermodynamic manifold](assets/fig_manifold.svg)
 
 **Contents**
 
 - [The problem](#the-problem)
+- [Two kinds of structure](#two-kinds-of-structure)
 - [The idea](#the-idea)
 - [Results at a glance](#results-at-a-glance)
 - [The library](#the-library)
@@ -55,6 +58,58 @@ A model fitted to one system cannot transfer to another whose interaction streng
 **Accuracy hides the problem.**
 The trajectory error can be small while the per-step fluxes and the entropy production, computed from the learned decomposition, are wrong.
 
+## Two kinds of structure
+
+A common view in machine learning is that the more physical structure a model carries, the less general it is.
+This holds for one kind of structure and fails for another.
+
+A dynamics model built around one system's equations encodes the physics of that system.
+A model written for the Navier-Stokes equations does not transfer to a reaction network, and a model written for Michaelis-Menten kinetics does not transfer to a different enzyme mechanism.
+When the system changes, the equations change and the model must be rebuilt.
+
+The structure in this library is a *grammar*. It describes the form that rate laws on a network take.
+Every system on a reaction or transport network is a set of steps on a hypergraph.
+Each step has a driving force from the free energy and a mobility from the material, satisfying local detailed balance.
+Two neural networks learn the excess free energy $G_\theta$ and the mobility law $g_\theta$, the parts the grammar leaves open.
+Which system the model describes comes from the hypergraph, the conditions and the data.
+The systems covered include transport, reactions and their combinations, on grids and on unstructured meshes.
+Gradient-energy terms, long-range interactions and inertial effects are outside the grammar ([Scope and limits](#scope-and-limits)).
+
+Every single-system benchmark here uses the same constructor and the same fit, `NeuralChart(hypergraph)` and `chart.fit(trajectories)`, with no task-specific model code. The benchmarks are simulated.
+The tasks span three disciplines. They include driven transport through porous media (physics), non-ideal reaction-diffusion (chemistry) and the crowded MAPK signaling cascade with 22 species and 20 reactions (systems biology).
+A model trained on a 16×16 grid transfers to a 32×32 grid and to a point cloud with no retraining.
+On the point cloud the Neural Chart reaches an error of 0.058.
+FNO, GENERIC-FNO and HelmFluid cannot run on the point cloud, and BSMS-GNN reaches 0.730.
+
+A universal function approximator such as FNO or BSMS-GNN can in principle fit any mapping from input to output.
+Its generality is in its capacity, with up to 1.7 million parameters across the benchmarks.
+Nothing in such a model says which part of the mapping stays fixed when the conditions change, so outside the training range it has nothing to rely on.
+
+The generality of the Neural Chart is in its coordinate system.
+The conditions enter the driving coordinate through known formulas, and the medium enters through local descriptors.
+The two learned laws read the local state and these descriptors, and they read neither the conditions nor the global geometry.
+When the conditions move outside the training range, their effect goes through the known formulas and the learned laws stay as they are.
+The networks also have less to learn. Both start at zero, which is ideal mass action with one constant per class of steps, the constants come from a closed-form least-squares solve, and the networks learn the departure from the ideal case.
+The Neural Chart has 5,702 to 9,039 parameters.
+On the non-ideal Schlögl benchmark, a message-passing network on the same hypergraph without the coordinate decomposition reaches a new-condition error of 0.265 with 150,850 parameters.
+The Neural Chart reaches 0.011 with 5,702 parameters, and 52% of the unstructured model's step fluxes run against the true force.
+The full ablation tables are in [docs/benchmarks.md](docs/benchmarks.md#how-each-part-contributes).
+The table shows the same contrast on transport through porous media.
+
+| Model | training conditions | temperature ×4 | drive ×8 | trajectories with negative density (of 64) |
+|---|---|---|---|---|
+| Neural Chart | 0.030 | 0.011 | 0.183 | 0 |
+| FNO | 0.422 | 1.083 | 1.432 | 64 |
+| BSMS-GNN | 0.699 | 1.716 | 2.482 | 61 |
+| GENERIC-FNO | 2.136 | 2.353 | 1.456 | 64 |
+| Persistence | 0.839 | 0.856 | 0.955 | 0 |
+
+With the drive scaled by 8, FNO and BSMS-GNN exceed the persistence baseline.
+On the MAPK cascade at ATP levels above the training range (3 to 5), the Neural Chart reaches 8.6e-3, FNO reaches 57.5 and BSMS-GNN reaches 1.12.
+The Neural Chart produces no negative concentration and no negative entropy production sample on any benchmark.
+
+The structure generalizes across systems, across geometries and across conditions.
+
 ## The idea
 
 ### The thermodynamic manifold
@@ -81,7 +136,7 @@ The entropy production of each step is non-negative with respect to the model's 
 
 When both $G_\theta$ and $g_\theta$ read the local concentration, the data of one system determine one combination of the two.
 Along the other direction the fit can move with almost no change in the trajectories.
-More network capacity or more trajectories of the same system do not remove this direction: with 16 trajectories the recovered slope is still 0.59.
+More network capacity or more trajectories of the same system do not remove this direction. With 16 trajectories the recovered slope is still 0.59.
 
 ### Three levels of sharing
 
@@ -89,7 +144,7 @@ The library learns the parts that are shared and solves the parts that are speci
 
 1. **Across conditions.** The free energy and the mobility stay fixed under a new drive, temperature or chemostat level. The conditions change only the known coordinates, so the model extrapolates to conditions outside the training range.
 
-2. **Across media.** The laws read local descriptors of the medium: the mobility reads descriptors of each step, and the excess free energy reads descriptors of each site. A medium the model has not seen requires no retraining.
+2. **Across media.** The laws read local descriptors of the medium. The mobility reads descriptors of each step, and the excess free energy reads descriptors of each site. A medium the model has not seen requires no retraining.
 
 3. **Across systems.** A family of systems shares the mobility law. Each system has its own free energy with a small number of coefficients. The shared law is constrained by the entire family, breaking the coupling that one system cannot resolve. A new system provides a short trajectory, and its coefficients come from Gauss-Newton and closed-form non-negative least squares.
 
@@ -113,7 +168,7 @@ A new system provides a short trajectory, and its coefficients are solved in 0.1
 | Entropy production error, 25 time steps | 0.16 | **8.9e-03** |
 
 The left column is the Neural Chart trained on one system alone, with an MLP free energy in the error rows and with a virial free energy in the coefficient row.
-The slope of the shared law is over five of the six coefficients, and the sixth is fixed up to a family-wide constant ([details](#coefficient-recovery-and-the-learned-mobility-law)).
+This slope is computed over five of the six coefficients. The sixth recovers up to a family-wide constant ([details](#coefficient-recovery-and-the-learned-mobility-law)).
 
 ![Interaction coefficients of new systems, the learned mobility law and the rollout error on new systems](assets/fig_family.png)
 
@@ -177,7 +232,7 @@ In the truth every rate is multiplied by a factor $1/(1+s/K)$ that falls with th
 The model shares one mobility network $g_\theta$ across the family. The interaction coefficients, the rate constants and the standard potentials are per-system.
 
 Training is bilevel.
-The inner loop solves each system's coefficients: Gauss-Newton on the interaction strengths, then closed-form non-negative least-squares on the rate constants and standard potentials.
+The inner loop solves each system's coefficients. Gauss-Newton determines the interaction strengths, and closed-form non-negative least-squares determines the rate constants and standard potentials.
 The outer loop updates the shared mobility network by gradient descent.
 There is no encoder and no task embedding.
 
@@ -216,7 +271,7 @@ The full tables are in [results/phosphorylation_family_mobility/](results/phosph
 
 On the 32 test systems the family model recovers each of the six interaction coefficients at a slope between 0.97 and 1.02 from 25 time steps, and between 0.995 and 1.01 from 16 trajectories.
 One coefficient, the E-E term, carries the same offset of about $-0.025$ in every system.
-This is a remaining gauge freedom: a constant in the E-E coefficient and the shared mobility network can trade a uniform shift.
+This is a remaining gauge freedom. A constant in the E-E coefficient and the shared mobility network can trade a uniform shift.
 The offset lowers the combined slope over all six coefficients to 0.96. Over the other five it is 1.00.
 
 A model fitted to one system with 16 trajectories reaches a combined slope of 0.59.
@@ -228,7 +283,8 @@ The error of the entropy production is 2.0 to 18.0 times lower than that of the 
 ### The boundary
 
 When the mobility is constant within each system, the data of one system already determine its interaction coefficients.
-On the same family with a constant mobility in the truth, the Gauss-Newton and closed-form solve applied to one system alone, with one mobility constant per class of steps, is the most accurate model in all 12 cells and takes 0.12 seconds.
+On the same family with a constant mobility in the truth, the Gauss-Newton and closed-form solve applied to one system alone is the most accurate model in all 12 cells.
+It uses one mobility constant per class of steps and takes 0.12 seconds.
 Sharing across the family brings no accuracy gain there.
 
 This boundary is informative.
@@ -336,7 +392,7 @@ LEADS (Yin et al. 2021), CoDA (Kirchmeyer et al. 2022) and GEPS (Koupaï et al.,
 **Thermodynamic structure.**
 OnsagerNet (Yu, Tian, E and Li 2021), GFINNs (Zhang, Shin and Karniadakis 2022), the thermodynamics-informed networks of Hernández et al. (2021, 2022) and the bracket-based networks of Gruber, Lee and Trask (2023) build non-negative dissipation into the architecture.
 OnsagerNet also shares one model across values of a driving parameter and extrapolates in it.
-The Neural Chart assumes more, a known network and a known rate form, and in return reads out the flux, the force and the entropy production of every step.
+The Neural Chart assumes a known network and a known rate form. In return it reads out the flux, the force and the entropy production of every step.
 
 **Composition.**
 Baez and Pollard (2017) give a compositional framework for known reaction networks.
