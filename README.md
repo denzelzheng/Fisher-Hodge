@@ -1,366 +1,204 @@
 # Neural Chart
 
-Structured dynamics models for reaction and transport networks learn two functions from trajectories: a potential (the free energy) and a positive rate coefficient (the mobility).
-These two enter every observed rate as a product.
-The trajectories of one system determine the product and leave the split between the two factors weakly constrained.
-A model can then predict the trajectories well while its free energy, its mobility and the entropy production computed from them are wrong.
-It also has to be trained again for every new system.
-
-This library shares the mobility law across a family of systems with different free energies.
-The shared law is learned once.
-The coefficients of a new system then follow from a Gauss-Newton and closed-form least-squares solve on a short trajectory, in 0.12 seconds and with no training.
-On held-out systems the prediction error is 5.2 to 17.6 times lower than that of the best model trained on one system alone, and the interaction coefficients are recovered at full size.
-
-A common view holds that building physical structure into a dynamics model ties it to one class of systems.
-The results here show the opposite.
-The same code covers transport through porous media, reaction-diffusion, phosphorylation cycles and a MAPK cascade with 22 species and 20 reactions, and the learned laws transfer to new conditions, new geometries and new systems without retraining.
+A model that learns dynamics from trajectories can predict accurately while the physical quantities it recovers are wrong, and it fails when driving conditions change. Both problems have one cause: the model learns *how the system is driven* and *what the material is* as one entangled mapping. Neural Chart factorizes each step's rate into three modules: the network topology, the thermodynamic driving force, and the mobility. Driving conditions enter through known formulas, and the neural networks learn only the material law. Each type of distribution shift acts on one module and leaves the others in distribution. The same code, with a few thousand parameters, covers porous-medium transport, non-ideal chemical reactions, and a signaling cascade with 22 species, generalizing to 8× stronger drive (error 0.183, best baseline 0.649), unseen discretizations, and new systems (0.12 s, no gradient steps). Interaction coefficients that a single system recovers at a slope of 0.59 reach 1.00 with the shared model, and every flux follows the thermodynamic force by construction.
 
 ![The hypergraph fixes the thermodynamic manifold](assets/fig_manifold.svg)
 
+**Figure 1.** The hypergraph fixes the set of rate laws that satisfy local detailed balance. Each step has a driving coordinate $f$, given by the state and the conditions through known formulas, and a material coordinate $k$, which is learned and follows the same law under every condition. A new condition moves the system along the driving coordinate with the same learned parameters.
+
 **Contents**
 
-- [The problem](#the-problem)
-- [Two kinds of structure](#two-kinds-of-structure)
-- [The idea](#the-idea)
-- [Results at a glance](#results-at-a-glance)
-- [The library](#the-library)
-- [One law across a family of systems](#one-law-across-a-family-of-systems)
-- [One law across media](#one-law-across-media)
-- [One law across conditions](#one-law-across-conditions)
-- [Composing manifolds](#composing-manifolds)
+- [Introduction](#introduction)
 - [Related work](#related-work)
-- [Scope and limits](#scope-and-limits)
+- [Background](#background)
+- [Method](#method)
+- [Results](#results)
+- [Conclusion and limitations](#conclusion-and-limitations)
 - [Reproduce](#reproduce)
 - [Repository layout](#repository-layout)
 - [Licence](#licence)
 
-## The problem
+## Introduction
 
-The flux of each step in a reaction or transport network is a product of two terms: a thermodynamic driving force (from the free energy) and a mobility (from the material).
-Both are unknown and both depend on the state.
+A neural network fitted to trajectories of one reaction or transport system predicts those trajectories accurately. The same model often fails when the driving conditions change: a different temperature, a stronger applied field, a shifted boundary concentration. At the same time, the physical quantities recoverable from the model, such as the free energy and the transport coefficients, do not match their true values. These two failures have one cause. The model learns *how the system is driven* and *what the material is* as one mapping. When the driving changes, the mapping is out of distribution. Because nothing separates the two, the data cannot determine them individually. In work on learning dynamics, the first failure is studied as out-of-distribution generalization and the second as identifiability, usually with different methods, baselines and metrics. We show that one change to the model addresses both.
 
-**The decomposition is not identifiable.**
-The data of one system constrain the product of force and mobility.
-A state-dependent mobility can absorb part of the free energy with almost no change in the trajectories.
-On a benchmark family of reaction networks, a model fitted to one system with 16 trajectories recovers the interaction coefficients at a slope of 0.59 against the truth.
+Existing approaches span a range of physical structure. Neural operators and graph neural networks learn a map from initial conditions to trajectories with minimal physical assumptions (Li et al. 2021, Brandstetter et al. 2022, Pfaff et al. 2021). They are expressive universal approximators: given enough parameters, they can represent any continuous operator. They are also underspecified: models with equally low training error can have different internal mechanisms and diverge under distribution shift (D'Amour et al. 2020). On the porous-medium benchmark, FNO has an error of 0.422 under the training conditions and 1.432 when the drive is eight times larger, above the 0.955 of the persistence baseline, which predicts no change. All 64 of its test trajectories have negative density. The capacity that makes the model expressive also allows it to fit physically impossible behaviors.
 
-This coupling is known in the literature.
-Zhao, Braatz and Bazant (2021) report that kinetics and thermodynamics are strongly coupled when the data come from a single reaction rate.
-Huang et al. (2022) give an example in which the free energy and the dissipation potential cannot both be recovered from concentration and flux data.
-Existing remedies require additional measurements.
-Stat-PINNs (Huang et al. 2025) and Chen et al. (2026) use fluctuation data.
-Zhao, Braatz and Bazant (2021) use data sets of the same system at different reaction rates and in both directions.
-Hu, Ji and Li (2026) take the mobility as known.
+At the other end, physics-informed methods embed a specific system's equations into the architecture or the loss (Raissi, Perdikaris and Karniadakis 2019). A model written for the Navier-Stokes equations does not transfer to a reaction network, and one written for a Michaelis-Menten mechanism does not transfer to a different enzyme. This is an instance-level constraint. It specifies which system is modeled, and a new system needs new equations.
 
-**Each new system requires retraining.**
-A model fitted to one system cannot transfer to another whose interaction strengths or rate constants differ.
+Between these, methods for cross-environment dynamics learning share neural structure across training environments and evaluate generalization to unseen ones (Yin et al. 2021, Kirchmeyer et al. 2022, Koupaï et al. 2024). These methods evaluate on prediction error under new environments. Separately, work on identifiability asks when physical parameters can be recovered from data (Blanke and Lelarge 2024, Ye et al. 2024, Ovchinnikov et al. 2022). These methods evaluate on parameter recovery. Out-of-distribution generalization and identifiability are thus pursued separately, with different methods, baselines and metrics.
 
-**Accuracy hides the problem.**
-The trajectory error can be small while the per-step fluxes and the entropy production, computed from the learned decomposition, are wrong.
+Two senses of generality are often conflated: the ability to represent any mapping (expressivity), and the ability to work under new conditions (out-of-distribution generalization). These can be in tension. A model that can represent any mapping has learned one that depends on everything it was trained on. Outside that range, nothing constrains it.
 
-## Two kinds of structure
+One kind of physical knowledge is the equations of a particular system. A model built for one system does not transfer to another. A different kind is the structure that every system in a class obeys. This kind does not specify any one system. It removes behaviors that no system in the class can have. For reaction and transport systems that exchange with equilibrated reservoirs, each step's rate splits into two parts. One part is the driving force, set by the external conditions. The other is the mobility, set by the material. The split is a property of the rates themselves under time reversal (Kaiser, Jack and Zimmer 2018, Maes 2020). Thermodynamics fixes how the external conditions enter the driving force, through known formulas. We assume that the mobility belongs to the material and does not read the conditions. Writing this factorization into the model does not restrict it to any particular system. It restricts the hypothesis class to physically admissible rate laws and ensures that a shift in conditions acts on the driving force and leaves the learned material law in distribution. The factorization routes everything that changes with the situation through known formulas and leaves the networks to learn only what does not change. A situation-independent quantity, once learned, works in every situation.
 
-A common view in machine learning is that the more physical structure a model carries, the less general it is.
-This holds for one kind of structure and fails for another.
+Among all possible vector fields on the state space, most are physically impossible: concentrations go negative, mass is not conserved, fluxes run against the thermodynamic force. A black-box model searches over this entire space. Its capacity and data go partly to distinguishing impossible behaviors from possible ones. On the porous-medium benchmark, FNO produces negative density on all 64 test trajectories, and BSMS-GNN on 61 of 64. A message-passing network without the factorization has 52% of its step fluxes running against the true force under new conditions. The factorization removes these behaviors by construction and excludes no system of the class. The unknown shrinks from an operator that maps state, conditions and geometry to the next state, to two local functions of the concentrations. The parameter counts reflect this: 5,702 to 9,039 for Neural Chart, up to 1.7 million for the baselines.
 
-A dynamics model built around one system's equations encodes the physics of that system.
-A model written for the Navier-Stokes equations does not transfer to a reaction network, and a model written for Michaelis-Menten kinetics does not transfer to a different enzyme mechanism.
-When the system changes, the equations change and the model must be rebuilt.
+The factorization also makes the learned components identifiable. When data include variation along one type of shift, they separate the module that shift acts on from the modules it does not. So what the model can transfer to, and what the data can identify, follow from the same structure. In causal learning, invariance across environments is known to support both generalization and identification (Peters, Bühlmann and Meinshausen 2016, Schölkopf et al. 2021). In work on learning dynamics the two are still studied separately. Here the physics gives the factorization directly, so it does not have to be discovered from data.
 
-The structure in this library is a *grammar*. It describes the form that rate laws on a network take.
-Every system on a reaction or transport network is a set of steps on a hypergraph.
-Each step has a driving force from the free energy and a mobility from the material, satisfying local detailed balance.
-Two neural networks learn the excess free energy $G_\theta$ and the mobility law $g_\theta$, the parts the grammar leaves open.
-Which system the model describes comes from the hypergraph, the conditions and the data.
-The systems covered include transport, reactions and their combinations, on grids and on unstructured meshes.
-Gradient-energy terms, long-range interactions and inertial effects are outside the grammar ([Scope and limits](#scope-and-limits)).
+A black-box model learns a mapping that depends on everything and works only where everything has been seen. When conditions change, the learned mapping is out of distribution and predictions degrade. Because nothing in the model corresponds to the driving force or the mobility, the data cannot determine them individually. The model predicts accurately and the physics is wrong. These are two symptoms of one cause. The factorization addresses both at once.
 
-Every single-system benchmark here uses the same constructor and the same fit, `NeuralChart(hypergraph)` and `chart.fit(trajectories)`, with no task-specific model code. The benchmarks are simulated.
-The tasks span three disciplines. They include driven transport through porous media (physics), non-ideal reaction-diffusion (chemistry) and the crowded MAPK signaling cascade with 22 species and 20 reactions (systems biology).
-A model trained on a 16×16 grid transfers to a 32×32 grid and to a point cloud with no retraining.
-On the point cloud the Neural Chart reaches an error of 0.058.
-FNO, GENERIC-FNO and HelmFluid cannot run on the point cloud, and BSMS-GNN reaches 0.730.
+We evaluate Neural Chart on simulated benchmarks from three fields: transport through porous media, non-ideal reaction-diffusion (the Schlögl model), phosphorylation cycles with interactions and saturating kinetics, and a MAPK cascade with 22 species and 20 reactions. The same constructors and the same `fit` cover all of them. We study four types of distribution shift: conditions, discretization, system identity and composition. For the first three we measure both the prediction error and the recovery of physical quantities. The pattern is the same: the module that the shift does not touch carries over, and data that contain the shift identify the module that it does touch. When the factorization is removed, both generalization and physical consistency degrade together. With a drive eight times larger than in training, the relative error is 0.183 against 0.649 for the best baseline, and three black-box baselines are above the persistence baseline. On a family of 176 phosphorylation cycles, a new system is fitted in 0.12 seconds with no gradient steps, and the prediction error is 5.2 to 17.6 times lower than the best model trained on one system. The recovered interaction coefficients improve from a slope of 0.59 (one system) to 1.00 (shared mobility law). No sample of Neural Chart on any benchmark has a negative concentration or negative entropy production. Neural Chart has 5,702 to 9,039 parameters across the benchmarks. Baselines reach up to 1.7 million (BSMS-GNN) or 9.9 million (HelmFluid).
 
-A universal function approximator such as FNO or BSMS-GNN can in principle fit any mapping from input to output.
-Its generality is in its capacity, with up to 1.7 million parameters across the benchmarks.
-Nothing in such a model says which part of the mapping stays fixed when the conditions change, so outside the training range it has nothing to rely on.
+Our contributions are:
 
-The generality of the Neural Chart is in its coordinate system.
-The conditions enter the driving coordinate through known formulas, and the medium enters through local descriptors.
-The two learned laws read the local state and these descriptors, and they read neither the conditions nor the global geometry.
-When the conditions move outside the training range, their effect goes through the known formulas and the learned laws stay as they are.
-The networks also have less to learn. Both start at zero, which is ideal mass action with one constant per class of steps, the constants come from a closed-form least-squares solve, and the networks learn the departure from the ideal case.
-The Neural Chart has 5,702 to 9,039 parameters.
-On the non-ideal Schlögl benchmark, a message-passing network on the same hypergraph without the coordinate decomposition reaches a new-condition error of 0.265 with 150,850 parameters.
-The Neural Chart reaches 0.011 with 5,702 parameters, and 52% of the unstructured model's step fluxes run against the true force.
-The full ablation tables are in [docs/benchmarks.md](docs/benchmarks.md#how-each-part-contributes).
-The table shows the same contrast on transport through porous media.
+- A structure-preserving model for reaction and transport dynamics in which each type of distribution shift acts on one module. Out-of-distribution generalization and identifiability improve together across four types of shift: conditions, discretization, system identity, and composition. For the shift in conditions this is a theorem: the operator used for prediction is the design matrix of the identification.
+- Evidence from nine benchmarks and ablations that the gains come from the factorization:
+  - When the factorization is removed, a message-passing network with 26× more parameters has 24× larger error on unseen conditions, with 52% of fluxes opposite to the thermodynamic force.
+  - When the mobility is constant and already identifiable from one system, sharing across systems brings no accuracy gain. The gain appears exactly where one system cannot separate force from mobility.
+  - When a cross-module interaction exists, composition fails at that component. The same coupled data that enable transfer also identify the interaction.
+  - No sample of Neural Chart on any benchmark has a negative concentration or negative entropy production.
 
-| Model | training conditions | temperature ×4 | drive ×8 | trajectories with negative density (of 64) |
-|---|---|---|---|---|
-| Neural Chart | 0.030 | 0.011 | 0.183 | 0 |
-| FNO | 0.422 | 1.083 | 1.432 | 64 |
-| BSMS-GNN | 0.699 | 1.716 | 2.482 | 61 |
-| GENERIC-FNO | 2.136 | 2.353 | 1.456 | 64 |
-| Persistence | 0.839 | 0.856 | 0.955 | 0 |
+## Related work
 
-With the drive scaled by 8, FNO and BSMS-GNN exceed the persistence baseline.
-On the MAPK cascade at ATP levels above the training range (3 to 5), the Neural Chart reaches 8.6e-3, FNO reaches 57.5 and BSMS-GNN reaches 1.12.
-The Neural Chart produces no negative concentration and no negative entropy production sample on any benchmark.
+**Constitutive law inversion and the force-mobility coupling.** Zhao, Braatz and Bazant (J. Comput. Phys. 2021) established that kinetics and thermodynamics are strongly coupled when data come from a single reaction condition, and showed that multiple conditions with different directions of drive reduce the coupling. Zhao et al. (Nature 2023) share a free energy and an exchange current across 39 battery particles, with per-particle spatial factors solved by trust-region optimization. Huang et al. (VONNs, J. Mech. Phys. Solids 2022) learn a free energy and a dissipation potential with non-negative entropy production by construction, and give an example in which the two cannot both be recovered from concentration and flux data. Stat-PINNs (Huang et al. 2025) and Chen et al. (2026) resolve the coupling using fluctuation data. Hu, Ji and Li (2026) take the mobility as known. Neural Chart resolves the coupling without fluctuation data: it shares the mobility law across a family of systems with different free energies, so that the variation in free energy identifies both components from deterministic trajectories.
 
-The two animations show the same model on transport through porous media, each next to the reference and the baselines.
-On the left the drive is eight times the training drive on a medium not seen in training. On the right the mesh is replaced by a point cloud.
-Negative values are magenta, and the panel title counts the negative cells.
+**Cross-environment dynamics learning and identifiability.** LEADS (Yin et al. 2021), CoDA (Kirchmeyer et al. 2022), and GEPS (Koupaï et al. 2024) share neural structure across environments and evaluate generalization to unseen ones. CAMEL (Blanke and Lelarge, ICLR 2024) learns shared features with per-task coefficients solved in closed form, and proves that the coefficients recover physical parameters up to a linear transform. MetaPhysiCa (Mouli et al., ICLR 2024) uses bilevel optimization on derivative residuals for test-time adaptation. Neural-Fly (O'Connell et al. 2022) trains shared basis functions with per-condition coefficients solved in a loop. The training mechanism of Neural Chart, variable projection with a closed-form inner solve (Golub and Pereyra 2003, Bertinetto et al. 2019), is shared with these methods. The difference is that the factorization here comes from thermodynamics and the per-system coefficients carry physical units (interaction strengths, rate constants, standard potentials) without post-hoc calibration. In causal representation learning, invariance across environments provides both out-of-distribution generalization and identifiability (Peters, Bühlmann and Meinshausen 2016, Schölkopf et al. 2021). In work on learning dynamics the two are usually separate objectives. Here the physics gives the factorization directly.
 
-| Drive ×8 on an unseen medium | Point cloud (training conditions) |
-|---|---|
-| ![porous media, drive x8](assets/porous_media_drive_x8.gif) | ![porous media, point cloud](assets/porous_media_point_cloud.gif) |
+**Thermodynamic structure and composition.** OnsagerNet (Yu et al. 2021), GFINNs (Zhang, Shin and Karniadakis 2022), Hernández et al. (2021, 2022, 2023), and Gruber, Lee and Trask (2023) build non-negative entropy production into the architecture. OnsagerNet shares one model across values of a driving parameter. Baez and Pollard (2017) give a compositional framework for known reaction networks. Neary and Topcu (2023) train port-Hamiltonian subsystems and compose them, and Hernández et al. (2023) learn complex systems by parts, with subsystems meeting at ports. In Neural Chart, modules meet at shared species of a hypergraph, and each module's rate law transfers without retraining when no cross-module interaction exists.
 
-Tracers that move with each model's own flux show where a model breaks the second law.
-A tracer turns magenta in a cell where the local entropy production is negative or where a step carries flux against the true force.
+**Underspecification and independent mechanisms.** D'Amour et al. (2020) characterize underspecification: models with equally good training performance can have different mechanisms and diverge under distribution shift. This is the phenomenon we observe on the family benchmark, where single-system models predict accurately but recover interaction coefficients at a slope of only 0.59. Schölkopf et al. (2021) discuss independent mechanisms: a generating process consists of autonomous modules, and a distribution shift tends to change few of them. The thermodynamic factorization has this structure, with each type of shift acting on one of three modules. Here it comes from physics, namely time reversal and local detailed balance, and does not need to be discovered from data.
 
-![Tracers, drive x8](assets/porous_media_track_drive_x8.gif)
+**Reaction network learning.** CRNN (Ji and Deng 2021) learns reaction pathways and mass-action rate constants from trajectory data, and is one of our baselines. Thermodynamically constrained versions (Kircher, Döppel and Votsmeier 2024, and Döppel, Bracconi and Maestri 2025) take the equilibrium constants from tabulated free energies. In Neural Chart the equilibrium constants follow from the learned standard potentials and the learned excess free energy, so the cycle conditions hold for the learned thermodynamics by the same local detailed balance structure that gives transfer across conditions.
 
-The structure generalizes across systems, across geometries and across conditions.
+## Background
 
-## The idea
+We review the rate structure of reaction and transport networks, the decomposition of a rate under time reversal, and local detailed balance. These are established results of non-equilibrium thermodynamics, and this section fixes the notation of Method and Results.
 
-### The thermodynamic manifold
+**Rates on a hypergraph.** A reaction and transport network is a hypergraph: each step $h$ converts a set of reactant species to a set of product species, with stoichiometric coefficients collected in a matrix $S$. The state $c$ is the vector of concentrations. The rate of change is
 
-A fixed hypergraph (species, steps and their stoichiometry) determines a manifold of rate laws satisfying local detailed balance.
-A *hypergraph* is a reaction and transport network: each step converts a set of reactant species to a set of product species, weighted by stoichiometric coefficients.
-Ordinary diffusion on a mesh is a special case where each step moves one molecule between two cells.
+$$\dot c = S\,J,$$
 
-Each step $h$ on the manifold has two coordinates.
-The driving coordinate $f_h$ is the thermodynamic force, set by the free energy and the external drive.
-The material coordinate $k_h$ is the mobility, set by the material and its local state.
-The flux of a step is
+where $J_h$ is the net flux of step $h$. Ordinary diffusion on a mesh is a special case in which each step moves one molecule between two cells. A MAPK signaling cascade is another: each step is a phosphorylation or dephosphorylation reaction.
 
-$$J_h = k_h \, \varepsilon_h \, \Psi(f_h),$$
+**Time-reversal decomposition.** Each step has a forward rate $a_h$ and a reverse rate $b_h$, with net flux $J_h = a_h - b_h$. Define the force $f_h = \log(a_h/b_h)$ and the activity $g_h = \sqrt{a_h\,b_h}$, so that $a_h = g_h\,e^{f_h/2}$ and $b_h = g_h\,e^{-f_h/2}$. Under time reversal, forward and reverse rates exchange: $f$ changes sign and $g$ does not. The force is the odd part of the rate under time reversal. The activity is the even part. This is a change of variables intrinsic to the rates (Kaiser, Jack and Zimmer 2018). The activity $g$ is the frenesy of Maes (2020). The flux
 
-where $\varepsilon_h$ is a known mass-action scaling factor and $\Psi(f) = 2\sinh(f/2)$.
-Two functions are learned: the excess free energy $G_\theta(c)$ and the mobility law $g_\theta$.
-Neither reads the external conditions (temperature, potential, drive, chemostat levels).
-Changes of the conditions enter through known formulas only, so the model extrapolates without retraining.
+$$J_h = 2\,g_h\,\sinh(f_h/2)$$
 
-The entropy production of each step is non-negative with respect to the model's own force, by construction.
+is the kinetic relation of cosh-type gradient systems (Mielke, Peletier and Renger 2014). The rate form follows Bazant (Acc. Chem. Res. 2013).
 
-### The blind direction
+**Local detailed balance.** Local detailed balance is a physical law: the ratio of forward and reverse rates of each step equals the entropy released to the environment by that step. All exchanges between the system and its environment (temperature, chemical potential levels, applied fields) enter through this ratio, that is, through the force $f_h$, by known formulas:
 
-When both $G_\theta$ and $g_\theta$ read the local concentration, the data of one system determine one combination of the two.
-Along the other direction the fit can move with almost no change in the trajectories.
-More network capacity or more trajectories of the same system do not remove this direction. With 16 trajectories the recovered slope is still 0.59.
+$$f_h = -\langle S_h,\,\mu(c;\theta)\rangle + A_h(\theta),$$
 
-### Three levels of sharing
+where $\mu$ is the chemical potential, given by the concentrations and the free energy, and $A_h(\theta)$ is the work that the environment does on step $h$, in units of the temperature. This half of the decomposition is a law and needs no learning: it describes *how the system is driven*. Local detailed balance says nothing about the activity $g_h$, which describes how fast a step runs in both directions. This is where *what the material is* enters, and where the model makes its one assumption (Method).
 
-The library learns the parts that are shared and solves the parts that are specific to each system.
+With the material fixed, a change of conditions is a known translation in the coordinates $(f,\log g)$: the conditions enter both coordinates by known formulas, and the learned part of $\log g$ does not move (IG2 of [docs/theory.md](docs/theory.md)). The name *chart* refers to this coordinate system. The *thermodynamic manifold* of a hypergraph is the set of all rate laws on it that satisfy local detailed balance.
 
-1. **Across conditions.** The free energy and the mobility stay fixed under a new drive, temperature or chemostat level. The conditions change only the known coordinates, so the model extrapolates to conditions outside the training range.
+## Method
 
-2. **Across media.** The laws read local descriptors of the medium. The mobility reads descriptors of each step, and the excess free energy reads descriptors of each site. A medium the model has not seen requires no retraining.
+Neural Chart parametrizes the thermodynamic manifold of a hypergraph (Figure 1). The flux of each step is a learned mobility times a factor fixed by the force. The force carries all dependence on the external conditions through known formulas. Two small neural networks learn the excess free energy $G_\theta(c)$, the departure of the free energy from the ideal dilute case, and the mobility law $g_\theta$. Neither reads the external conditions. The statements and proofs are in [docs/theory.md](docs/theory.md).
 
-3. **Across systems.** A family of systems shares the mobility law. Each system has its own free energy with a small number of coefficients. The shared law is constrained by the entire family, breaking the coupling that one system cannot resolve. A new system provides a short trajectory, and its coefficients come from Gauss-Newton and closed-form non-negative least squares.
+### The model
 
-The two coordinates and what follows from keeping the laws fixed are worked out in [docs/chart.md](docs/chart.md). The model and the fit are in [docs/method.md](docs/method.md), and the statements and proofs are in [docs/theory.md](docs/theory.md).
+The model takes three inputs: a hypergraph, the external conditions and trajectories. It is not given the rate law. The hypergraph and the conditions are given, and the material law is learned.
 
-## Results at a glance
+The only assumption beyond local detailed balance is that the activity decomposes as $g_h = k_h\,\varepsilon_h$, where $\varepsilon_h$ is a known mass-action factor and $k_h$ is a material law that reads local concentrations and local descriptors but not the external conditions. This is the assumption that the material law is a property of the material, independent of how the system is driven. Real materials can violate it (for example when the mobility itself depends on temperature), and this is noted in the limitations.
 
-The main result is on a family of 176 phosphorylation cycles with different interaction strengths and rate constants.
-A *phosphorylation cycle* is a reaction network in which a kinase enzyme phosphorylates a substrate, with ATP hydrolysis as the thermodynamic drive.
-Each system has its own six interaction coefficients and its own rate constants.
-All systems follow one mobility law that falls with the local density, and the model is never given this law.
-The model is trained once on the family.
-A new system provides a short trajectory, and its coefficients are solved in 0.12 seconds.
+The model learns two functions. The excess free energy $G_\theta(c)$ enters the chemical potential and thereby the force. The mobility law $g_\theta$ sets how fast each step proceeds in both directions. Both are represented by small neural networks. Both start at zero, which corresponds to ideal mass-action kinetics with one rate constant per class of steps. The rate constants come from a closed-form least-squares solve, and the networks learn the departure from the ideal case. Neural Chart has 5,702 to 9,039 parameters across the benchmarks, compared with up to 1.7 million for BSMS-GNN and 9.9 million for HelmFluid.
 
-| | One model per system | One shared mobility law |
+By construction, the model guarantees three properties for any parameter values, any state, and any conditions, including conditions it has never seen:
+
+1. **Non-negative concentrations.** The SSP-RK2 integrator preserves positivity.
+2. **Mass conservation.** The stoichiometric matrix $S$ encodes conservation laws, and the integrator respects them exactly.
+3. **Non-negative entropy production.** $J_h\,f_h = 2g_h\sinh(f_h/2)\,f_h \ge 0$ (Theorem 0(iii)(a) of [docs/theory.md](docs/theory.md)). Every flux runs along the model's own force. Whether this force equals the true one depends on the learned free energy, and the results measure it against the true force.
+
+Proposition 0.1 of [docs/theory.md](docs/theory.md) establishes that this factorization is forced by the requirement of cross-condition transfer: a model in which the learned part does not read conditions and fitting on training conditions implies fitting on all conditions must have fluxes of the form $\rho(\lambda)\,\varphi_h(c;\theta)$, which is exactly the form above.
+
+### Each shift acts on one module
+
+The factorization ensures that each type of distribution shift acts on one of the three modules and leaves the others unchanged.
+
+| What changes | Which module is affected | What stays the same |
 |---|---|---|
-| Time for a new system | 84 s of training | **0.12 s**, no training |
-| Rollout error, 25 time steps of the new system | 7.7e-03 | **6.0e-04** |
-| Rollout error, 16 trajectories of the new system | 8.5e-04 | **1.3e-04** |
-| Interaction coefficients, slope against the truth (16 trajectories) | 0.59 | **1.00** |
-| Entropy production error, 25 time steps | 0.16 | **8.9e-03** |
+| Conditions (drive, temperature, potential, chemostat level) | The force $f$, by known formulas | The topology, the mobility law, the excess free energy |
+| Discretization and medium (grid, mesh type, material descriptors) | The topology $S$ and the local descriptors | The mobility law, which reads local state |
+| System identity (interaction strengths, rate constants) | The free-energy coefficients | The topology, the shared mobility law |
+| Composition (modules sharing species) | The topology $S$ (the union of two hypergraphs) | Each module's mobility law and free energy |
 
-The left column is the Neural Chart trained on one system alone, with an MLP free energy in the error rows and with a virial free energy in the coefficient row.
-This slope is computed over five of the six coefficients. The sixth recovers up to a family-wide constant ([details](#coefficient-recovery-and-the-learned-mobility-law)).
+Each row has two consequences. The module that does not change carries over to the new setting without retraining: this is out-of-distribution generalization. At the same time, data that include this type of variation add constraints that separate the affected module from the unaffected ones: this is identifiability.
 
-![Interaction coefficients of new systems, the learned mobility law and the rollout error on new systems](assets/fig_family.png)
+Consider the first row (conditions). When the drive doubles, the force changes by a known amount. The mobility networks see the same local concentrations and return the same values. As long as the visited states stay in the training range, nothing in the learned part is out of distribution, and the model transfers.
 
-Left: recovered against true interaction coefficients of test systems. A model fitted to one system with 16 trajectories (orange) misses them. With the shared law, 25 time steps of one trajectory are enough (blue). The open markers are the one coefficient that is fixed up to a family-wide constant.
-Middle: the learned mobility law against the true one on test systems.
-Right: rollout error on new systems against the amount of data from the new system.
+Consider the third row (system identity). A new system has different interaction strengths, which are coefficients of the free energy, and different rate constants. The shared mobility law does not change. It carries over without retraining. At the same time, the variation in free-energy coefficients across systems separates the mobility from the free energy, because the mobility must explain all systems at once.
 
-## The library
+Now consider the first row again, read from the identifiability side. Without any variation in conditions, the data constrain only the product of the force and the mobility. The two can compensate each other along a direction that leaves the trajectories almost unchanged. This is underspecification (D'Amour et al. 2020): different internal mechanisms, same training loss. When a second condition is added, the force changes by a known vector and the mobility does not. The compensation no longer works. The added condition both enables transfer (the force changes are known) and resolves the ambiguity (the mobility must stay the same).
 
-The user provides a hypergraph, the conditions and the trajectories.
+The same structure also says what is *not* underspecified. A direction in parameter space that the data cannot see and that no distribution shift will ever reach is a gauge freedom: it does not affect any prediction. The E-E interaction coefficient in the family task is an example. It is determined only up to a family-wide constant, because a constant offset in the coefficient can be absorbed by a uniform shift in the shared mobility network. Within the family this direction does not change the rates. Underspecification is a direction that the data cannot see and that some shift will reach. The distinction matters when reading the recovery of parameters.
+
+### Transfer and identifiability from one equation
+
+For the shift in conditions, the connection between generalization and identifiability is a theorem. The state equation is
+
+$$\dot c = S\,\mathrm{diag}\big(\varphi(c;\theta)\big)\,k,$$
+
+where $\varphi$ is determined by the state and conditions through known formulas, and $k$ is the vector of learned mobilities.
+
+Read left to right, this is a prediction. Given $k$, a new condition $\theta'$ changes $\varphi$ by a known formula. The right-hand side gives the dynamics under the new conditions. The model and the truth differ by the same quantity at every condition (IG2(c) of [docs/theory.md](docs/theory.md)).
+
+Read right to left, this is an identification. The left-hand side is observed, and $k$ is the unknown. Each condition adds rows to the design matrix $S\,\mathrm{diag}(\varphi(c;\theta))$. The mobility $k$ is determined when no nonzero $v$ satisfies $\mathrm{diag}(\varphi^i)v \in \ker S$ for all data points (Theorem 0(iii)(d)).
+
+The operator used for prediction and the design matrix of the identification are the same matrix. Proposition 0.1 also establishes the converse: requiring transfer forces the factorized form, and in this form the learned parameters correspond to unique material constants.
+
+For the other three types of shift, discretization, system identity and composition, we have measurements and no theorem (Q2 to Q4 below). The shift across systems (Q3) has the strongest evidence, because both sides are measured in one experiment. Composition (Q4) has the weakest: the systems are small and no separate recovery of parameters is measured.
+
+### Fitting a single system
+
+The fit has three stages, with the same settings on every task ([docs/method.md](docs/method.md)).
+
+1. **Closed-form start.** With both networks at zero the rates are linear in one constant per class of steps, and fitting the change of the state over a sampling interval is a non-negative least-squares problem. It is convex and its optimum is global.
+2. **Variable projection.** $G_\theta$ and $g_\theta$ are trained on the same derivative residual for 500 steps. At every step the class constants are solved again in closed form for the current networks, so only the two networks receive gradients.
+3. **Rollouts.** All parameters are then trained on rollouts of 4 to 20 sampling steps for 500 steps.
+
+Integration uses a positivity-preserving adaptive SSP-RK2 scheme. Networks and integration run in FP32, and the least-squares problems in float64.
+
+### Fitting a family of systems
+
+A family of systems shares one mobility network $g_\theta$. Each system has its own free energy with a few coefficients, the symmetric matrix of interaction coefficients, and its own rate constants and standard potentials. Training is bilevel. For a batch of systems, the inner solve finds the coefficients of each system given the current shared law: Gauss-Newton steps for the interaction coefficients and closed-form non-negative least squares for the rate constants and standard potentials. The loss of a system is the logarithm of its derivative residual at these coefficients, and its gradient reaches the shared network only. There is no encoder and no task embedding. This mechanism descends from variable projection (Golub and Pereyra 2003) and closed-form heads in meta-learning (Bertinetto et al. 2019, Blanke and Lelarge 2024).
+
+At test time a new system provides a short trajectory, as little as 25 time steps of one trajectory. The same inner solve gives its coefficients in 0.12 seconds with no gradient steps. Training a model on the same data of that system alone takes 84 seconds.
+
+### Using the library
 
 ```python
 from neuralchart import Hypergraph, Conditions, Trajectories, NeuralChart, ChartFamily
 
 net = Hypergraph.from_strings(['A + X <-> 2 X', 'X <-> Y', 'Y <-> B'], chemostats=['A', 'B'])
 
-# one system: fit under the training conditions, roll out under new ones
-chart = NeuralChart(net, chemostats=[mu0_A, mu0_B])     # looked-up standard free energies
+# one system: fit under training conditions, roll out under new ones
+chart = NeuralChart(net, chemostats=[mu0_A, mu0_B])
 chart.fit(Trajectories(c, Conditions(chem_logc=log_ab), dt=dt))
 chart.rollout(c0, Conditions(chem_logc=log_ab_new), nsteps=200)
 
-# a family of systems: learn the shared mobility law once
+# a family: learn the shared mobility law once
 family = ChartFamily(net, chemostats=[mu0_A, mu0_B])
-family.fit(systems)                                     # a list of Trajectories, one per system
-chart = family.infer(Trajectories(c_new, conditions, dt=dt))   # the NeuralChart of a new system, no training
+family.fit(systems)
+chart = family.infer(Trajectories(c_new, conditions, dt=dt))
 chart.rollout(c0, conditions, nsteps=200)
 chart.entropy_production(c, conditions)
 ```
 
-| Input | What it is | Constructors |
-|---|---|---|
-| Hypergraph | the species and the steps | `Hypergraph.from_strings`, `from_stoichiometry`, `from_grid`, `from_mesh`, `from_points` |
-| Conditions | temperature, potential, drive, chemostat levels, and the standard free energies of the chemostats | `Conditions` |
-| Trajectories | the state over time, at one or more conditions | `Trajectories` |
+The user provides a hypergraph (`from_strings`, `from_stoichiometry`, `from_grid`, `from_mesh`, `from_points`), the conditions and the trajectories. Descriptors of the medium are optional. A fitted chart reads out `rollout`, `flux`, `force`, `mobility`, `excess_potential`, `entropy_production` and `cycle_affinity` under any conditions. `compose` glues two charts at shared species, `chart.on` moves a chart to another grid or mesh, and `chart.refine` continues the fit on new data. A worked example is in [examples/driven_network.py](examples/driven_network.py). Every single-system benchmark on this page uses this constructor and this `fit`.
 
-Descriptors of the material are optional. `chart.fit` runs the closed-form start and the rollouts, with one set of numerical settings on every task.
+## Results
 
-A fitted chart reads out what the theory says the data determine.
+We evaluate Neural Chart on nine simulated benchmarks spanning three fields:
 
-| Readout | Method |
-|---|---|
-| prediction at a new condition | `chart.rollout` |
-| flux, force and mobility of every step | `chart.flux`, `chart.force`, `chart.mobility` |
-| excess potential | `chart.excess_potential` |
-| entropy production and cycle affinity | `chart.entropy_production`, `chart.cycle_affinity` |
-| larger systems | `compose(chart_a, chart_b, glue=...)`, `chart.refine` |
+- **Transport.** Driven transport through porous media on a 16×16 mesh, with and without crowding.
+- **Chemistry.** Non-ideal reaction-diffusion: the Schlögl model with an excess free energy, at two strengths of crowding.
+- **Biology.** Phosphorylation cycles with interactions, with a saturating rate and on heterogeneous media, and a crowded MAPK signaling cascade with 22 species and 20 reactions.
 
-The cycle basis and the conservation laws come from the hypergraph, and `chart.save` and `NeuralChart.load` store the weights.
-A worked example of about thirty lines is in [examples/driven_network.py](examples/driven_network.py).
+All of them use the same constructor and the same `fit`. Each task changes only the hypergraph, the conditions and the data, and no task-specific model code is written. The baselines are FNO (61 thousand to 304 thousand parameters), BSMS-GNN (1.07 to 1.72 million), GENERIC-FNO (about 1 million), HelmFluid (9.9 million, porous media only), CRNN with mass action and with condition features, a UDE closure with a free neural flux on the same graph, and persistence, which predicts no change. Neural Chart has 5,702 to 9,039 parameters, because what it learns is two local functions.
 
-Every benchmark uses these constructors and these fits.
+We organize the results around five questions. The first four correspond to the four rows of the shift table in Method. The fifth asks whether the gains come from the factorization or from the architecture and data.
 
-## One law across a family of systems
+### Q1. Does the model generalize to unseen conditions?
 
-### The task
+**Question.** The two learned laws do not read the external conditions. A new drive, temperature, potential or chemostat level changes only the force, through known formulas. Does a model trained under one range of conditions hold outside it?
 
-A family of phosphorylation cycles on a 4$\times$4 spatial grid, with 176 training systems and 32 test systems.
-The excess free energy of a system is a second-virial form $G=x^\top Bx/2$ over the three species X, Xp and E, with six interaction coefficients.
-The coefficients of each system come from two hidden variables, a crowding fraction and an ionic strength, and each system also has its own four kinetic factors.
-In the truth every rate is multiplied by a factor $1/(1+s/K)$ that falls with the total local density $s$. This law is the same in every system and is never given to the model.
-The model shares one mobility network $g_\theta$ across the family. The interaction coefficients, the rate constants and the standard potentials are per-system.
+**Setup.** Each of the nine benchmarks trains one model under its training conditions and tests it on new conditions without retraining, 44 test sets in all. The error is the relative L2 error of the state after 10 training horizons (200 sampling steps), median over the test trajectories. One seed.
 
-Training is bilevel.
-The inner loop solves each system's coefficients. Gauss-Newton determines the interaction strengths, and closed-form non-negative least-squares determines the rate constants and standard potentials.
-The outer loop updates the shared mobility network by gradient descent.
-There is no encoder and no task embedding.
-
-This training mechanism descends from variable projection (Golub and Pereyra 2003) and closed-form meta-learning heads (Bertinetto et al. 2019, O'Connell et al. 2022, Blanke and Lelarge 2024).
-
-### One system alone
-
-A model of the same class, with a virial free energy and its own mobility network, is fitted to each system separately.
-With 16 trajectories its rollout error is 2e-3 to 4e-3, and the recovered interaction coefficients have a combined slope of 0.59 against the truth.
-The prediction is accurate and the split into free energy and mobility is wrong.
-
-### Results
-
-The family model is evaluated on test systems whose parameters were not seen in training.
-A new system takes 0.12 seconds.
-Training a model on the same data of that system alone takes 84 seconds.
-
-The single-system models were fitted on 8 of the test systems.
-On these, in all 12 cells (4 amounts of data $\times$ 3 test sets), the rollout error of the family model is 5.2 to 17.6 times lower than that of the best single-system model.
-The best single-system model in every cell is the Neural Chart with an MLP free energy.
-The error is the relative L2 error of the state after 10 training horizons (200 sampling steps), median over systems and test trajectories.
-
-| Model | 25 time steps | 1 trajectory | 4 trajectories | 16 trajectories |
-|---|---|---|---|---|
-| **Shared mobility law** | **6.0e-04 / 5.2e-04 / 8.2e-04** | **3.1e-04 / 4.2e-04 / 5.2e-04** | **1.6e-04 / 2.0e-04 / 2.8e-04** | **1.3e-04 / 1.9e-04 / 2.6e-04** |
-| One system alone, Neural Chart with an MLP free energy | 7.7e-03 / 7.9e-03 / 0.014 | 3.2e-03 / 4.1e-03 / 6.6e-03 | 1.3e-03 / 1.4e-03 / 3.7e-03 | 8.5e-04 / 1.0e-03 / 3.4e-03 |
-| One system alone, Neural Chart with a virial free energy | 0.014 / 0.022 / 0.035 | 0.011 / 0.016 / 0.024 | 2.5e-03 / 5.4e-03 / 5.8e-03 | 2.2e-03 / 3.4e-03 / 3.8e-03 |
-| One system alone, virial free energy and constant mobility | 0.077 / 0.068 / 0.162 | 0.025 / 0.025 / 0.057 | 0.023 / 0.024 / 0.059 | 0.026 / 0.021 / 0.062 |
-| One system alone, CRNN with mass action | 0.175 / 0.184 / 0.179 | 0.131 / 0.138 / 0.134 | 0.116 / 0.107 / 0.108 | 0.112 / 0.112 / 0.115 |
-
-The columns give the data from the new system. The three numbers in a cell are the three test sets: training conditions, stronger drive, stronger potential.
-No sample of the family model has negative entropy production, and no concentration becomes negative.
-The full tables are in [results/phosphorylation_family_mobility/](results/phosphorylation_family_mobility/results.md).
-
-### Coefficient recovery and the learned mobility law
-
-On the 32 test systems the family model recovers each of the six interaction coefficients at a slope between 0.97 and 1.02 from 25 time steps, and between 0.995 and 1.01 from 16 trajectories.
-One coefficient, the E-E term, carries the same offset of about $-0.025$ in every system.
-This is a remaining gauge freedom. A constant in the E-E coefficient and the shared mobility network can trade a uniform shift.
-The offset lowers the combined slope over all six coefficients to 0.96. Over the other five it is 1.00.
-
-A model fitted to one system with 16 trajectories reaches a combined slope of 0.59.
-
-The learned mobility law has slope 0.991 against the true law.
-
-The error of the entropy production is 2.0 to 18.0 times lower than that of the best single-system model.
-
-### The boundary
-
-When the mobility is constant within each system, the data of one system already determine its interaction coefficients.
-On the same family with a constant mobility in the truth, the Gauss-Newton and closed-form solve applied to one system alone is the most accurate model in all 12 cells.
-It uses one mobility constant per class of steps and takes 0.12 seconds.
-Sharing across the family brings no accuracy gain there.
-
-This boundary is informative.
-The gain from sharing appears where one system cannot separate the free energy from the mobility, and it is absent where one system can.
-A larger amount of data alone does not explain it.
-
-### Limitations of the family task
-
-- The ground truth is in the model class. The true mobility reads the same local input as $g_\theta$, and the true free energy is a virial form.
-- Results are from one seed, one family and one form of the mobility law.
-- One pair of interaction coefficients (E-E) recovers only up to a family-wide constant offset.
-- The CRNN baseline was fitted on 4 of the test systems. The other single-system models were fitted on 8.
-
-## One law across media
-
-The laws read local descriptors of the medium, so a medium the model has not seen requires no retraining.
-In [porous media](docs/benchmarks.md#porous-media) and in the [phosphorylation cycle on heterogeneous media](docs/benchmarks.md#phosphorylation-cycle-on-heterogeneous-media) a hidden medium sets the mobility of every step.
-In the task below it sets the interactions.
-
-A phosphorylation cycle on an 8$\times$8 grid lies in a hidden medium that sets the strength of two interactions site by site.
-The model does not see the medium. It sees three descriptors per site and three per step.
-It is trained on a set of media and evaluated on unseen media, under stronger drives, stronger potentials and on a 16$\times$16 grid.
-
-| Model | training conditions | stronger drive | stronger, finer potential | 16×16 grid |
-|---|---|---|---|---|
-| **Neural Chart** | 5.6e-03 | 5.2e-03 | 0.073 | 0.034 |
-| **Neural Chart, virial excess free energy** | **5.0e-03** | **3.6e-03** | **0.013** | **5.8e-03** |
-| Neural Chart, excess free energy without site descriptors | 0.090 | 0.047 | 0.232 | 0.135 |
-| Neural Chart, no excess free energy | 0.141 | 0.086 | 0.407 | 0.256 |
-| CRNN (mass action) | 0.090 | 0.112 | 0.258 | 0.178 |
-| CRNN (condition features) | 0.078 | 0.102 | 0.150 | 0.142 |
-| UDE closure | 0.035 | 0.045 | 0.221 | 0.112 |
-| FNO | 0.059 | 0.058 | 0.548 | 0.486 |
-
-All four test sets are on media that were not seen in training.
-
-The animation is the phosphorylation cycle on heterogeneous media, where the hidden medium sets the mobility of every step, under a stronger drive on an unseen medium.
-
-![Phosphorylation cycle on heterogeneous media, strong drive](assets/phosphorylation_heterogeneous_strong_drive.gif)
-The full tables are in [results/phosphorylation_medium_interacting/](results/phosphorylation_medium_interacting/main.md).
-
-The virial coefficient field recovered on unseen media has Pearson $r$ of 0.999 and slope 0.99 to 1.01 against the ground truth.
-
-The MLP excess free energy is less accurate than the virial form on test sets where concentrations exceed the training range.
-On the strong-potential set the MLP error is 0.073 against 0.013 for the virial form.
-On the 16$\times$16 grid the MLP error is 0.034 against 5.8e-3.
-The virial form matches the true functional class on this task.
-
-## One law across conditions
-
-The free energy and the mobility do not read the external conditions.
-A new drive, temperature, potential or chemostat level changes only the known coordinates of the manifold.
-
-Each of 9 benchmarks trains one model under its training conditions and tests it under new ones without retraining.
-The Neural Chart is the most accurate model on 40 of the 44 test sets.
-On the other 4 a baseline is ahead by a small margin.
-On porous media with crowding, under the training conditions and on a 32$\times$32 grid, the UDE closure reaches 0.029 and 0.031 against 0.035 and 0.041.
-On porous media without crowding on the 32$\times$32 grid it reaches 0.035 against 0.037.
-On the crowded MAPK cascade from phosphorylated initial states, CRNN reaches 0.050 against 0.054.
-Under every changed temperature, drive, potential and chemostat level the Neural Chart is ahead.
-No sample of the Neural Chart has negative entropy production on any test set, and no concentration becomes negative.
-
-The table gives the relative L2 error of the state after 10 training horizons, under the training conditions and on the test set where the Neural Chart has its largest error.
+**Results.** Neural Chart is the most accurate model on 40 of the 44 test sets, and on every test set with a changed temperature, drive, potential or chemostat level. No sample has negative entropy production, and no concentration becomes negative. The table gives the error under the training conditions and on the test set where Neural Chart has its largest error.
 
 | Benchmark | training conditions: Neural Chart | best baseline | hardest new condition | Neural Chart | best baseline |
 |---|---|---|---|---|---|
@@ -374,88 +212,155 @@ The table gives the relative L2 error of the state after 10 training horizons, u
 | Phosphorylation, saturating rate | **9.9e-04** | 0.019 (FNO) | X and Xp at the start × 3 | **0.013** | 0.090 (UDE closure) |
 | Crowded MAPK cascade | **3.0e-03** | 0.021 (CRNN, mass action) | phosphorylated initial states | 0.054 | **0.050** (CRNN, mass action) |
 
-Three of the benchmarks under a new condition, each next to the reference and the baselines.
+A baseline is ahead on 4 test sets, by a small margin: porous media on a 32×32 grid (0.035 against 0.037), porous media with crowding under the training conditions and on a 32×32 grid (0.029 and 0.031 against 0.035 and 0.041), and the crowded MAPK cascade from phosphorylated initial states (0.050 against 0.054).
 
-The non-ideal Schlögl model with a stripe of high concentration, a scene outside the test sets.
+| Drive ×8 on an unseen medium | Point cloud (training conditions) |
+|---|---|
+| ![porous media, drive x8](assets/porous_media_drive_x8.gif) | ![porous media, point cloud](assets/porous_media_point_cloud.gif) |
+
+Transport through porous media: the reference, Neural Chart and the baselines. Left: the drive is eight times the training drive, on a medium not seen in training. Right: the mesh is replaced by a point cloud. Negative values are magenta, and each panel title counts the negative cells.
+
+![Tracers, drive x8](assets/porous_media_track_drive_x8.gif)
+
+Tracers that move with each model's own flux, at eight times the training drive. A tracer turns magenta in a cell where the local entropy production is negative or where a step carries flux against the true force.
 
 ![Non-ideal Schlögl model, a stripe of high concentration, a scene outside the test sets](assets/schlogl_nonideal_stripe.gif)
 
-The phosphorylation cycle with interactions at higher concentrations.
+The non-ideal Schlögl model started from a stripe of high concentration, a scene outside the test sets.
 
 ![Phosphorylation cycle with interactions, higher concentrations](assets/phosphorylation_interacting_high_concentration.gif)
 
-The crowded MAPK cascade at a low ATP level.
+The phosphorylation cycle with interactions at concentrations above the training range.
 
 ![Crowded MAPK cascade, low ATP](assets/mapk_crowded_low_atp.gif)
 
-The tables and animations of every benchmark, the tracer animations, the baselines and the ablations are in [docs/benchmarks.md](docs/benchmarks.md).
+The crowded MAPK cascade at an ATP level below the training range.
 
-## Composing manifolds
+**Interpretation.** The shift in conditions is absorbed by the known part of the model. The networks never read the conditions, so a drive eight times larger is not an out-of-distribution input for them: they are queried at local states, and the rest is the evaluation of a known formula. Extrapolation in the conditions becomes interpolation in the state.
 
-Two modules that share species can be glued into the manifold of a larger system.
-When no cross-module interaction exists, the glued chart gives the true rates with no retraining.
-When a cross term is present, the chart refines only that term on composite data.
-The theory states what the gluing needs and what it cannot know.
-Statements and proofs are in [docs/gluing.md](docs/gluing.md), and the results are in [docs/benchmarks.md](docs/benchmarks.md#composing-manifolds).
+The same data also constrain the split between force and mobility. Trajectories recorded under different conditions add equations for the same mobility, and new conditions shrink the set of decompositions that fit the data (Theorem 0(iii)(d) of [docs/theory.md](docs/theory.md)). The learned log mobility has a Pearson r of 0.9999 against the truth on the phosphorylation cycle with interactions, 0.998 to 0.999 with a saturating rate, and 0.94 to 0.96 on heterogeneous media.
 
-## Related work
+**Qualification.** A new condition can drive the system to states that training did not visit. There the networks extrapolate and the error can grow. The numbers above hold for the tested ranges. The tables and animations of every benchmark are in [docs/benchmarks.md](docs/benchmarks.md).
 
-**The force-mobility coupling.**
-Zhao, Braatz and Bazant (J. Comput. Phys. 2021) and Zhao et al. (Nature 2023) established the coupling of kinetics and thermodynamics in pattern-forming systems and in battery particles.
-Huang et al. (VONNs, J. Mech. Phys. Solids 2022) learn a free energy and a dissipation potential with the second law built into the network, and discuss why the two cannot be recovered uniquely.
-The rate form used here follows Bazant (Acc. Chem. Res. 2013).
+### Q2. Does the model generalize to unseen discretizations and media?
 
-**Resolving the coupling with additional observations.**
-Stat-PINNs (Huang et al. 2025) use fluctuation covariances.
-Chen et al. (arXiv 2610.01432, 2026) add anchors from fluctuation-dissipation relations and equilibrium structure factors.
-This library shares the mobility law across systems, which needs only deterministic trajectories.
+**Question.** The learned laws are local: at each site and each step they read the local state and local descriptors of the medium, and the same weights are used everywhere. They do not depend on the grid. Does a fitted model hold on another discretization and in a medium it has not seen?
 
-**Shared structure with per-task closed-form solve.**
-Variable projection (Golub and Pereyra 2003) separates linear from nonlinear parameters.
-Bertinetto et al. (ICLR 2019) introduced closed-form heads for few-shot learning.
-Neural-Fly (O'Connell et al. 2022) trains shared basis functions with per-condition coefficients solved in a loop.
-CAMEL (Blanke and Lelarge, ICLR 2024) recovers physical parameters up to a linear transform with closed-form least squares.
-MetaPhysiCa (Mouli et al., ICLR 2024) uses bilevel optimization on derivative residuals.
+**Setup and results, discretization.** The porous-medium model is trained on a 16×16 mesh and moved to a 32×32 mesh and to a point cloud of 256 cells with `chart.on`, with the same weights and no retraining.
 
-**Cross-environment dynamics.**
-LEADS (Yin et al. 2021), CoDA (Kirchmeyer et al. 2022) and GEPS (Koupaï et al., NeurIPS 2024) share structure across environments with per-environment adaptation by gradient steps.
+| Discretization | Neural Chart | UDE closure | FNO | BSMS-GNN | GENERIC-FNO | HelmFluid |
+|---|---|---|---|---|---|---|
+| 16×16 mesh (training) | **0.030** | 0.031 | 0.422 | 0.699 | 2.136 | 0.708 |
+| 32×32 mesh | 0.037 | **0.035** | 0.427 | 0.688 | 1.184 | N/A |
+| Point cloud | **0.058** | 0.097 | N/A | 0.730 | N/A | N/A |
 
-**Thermodynamic structure.**
-OnsagerNet (Yu, Tian, E and Li 2021), GFINNs (Zhang, Shin and Karniadakis 2022), the thermodynamics-informed networks of Hernández et al. (2021, 2022) and the bracket-based networks of Gruber, Lee and Trask (2023) build non-negative dissipation into the architecture.
-OnsagerNet also shares one model across values of a driving parameter and extrapolates in it.
-The Neural Chart assumes a known network and a known rate form. In return it reads out the flux, the force and the entropy production of every step.
+Relative L2 error under the training conditions. N/A: the model cannot run on this discretization. The UDE closure uses the same graph and the same descriptors with a free neural flux, and it is slightly ahead on the finer mesh.
 
-**Composition.**
-Baez and Pollard (2017) give a compositional framework for known reaction networks.
-Neary and Topcu (2023) train port-Hamiltonian networks on subsystems and compose them, and Hernández et al. (2023) learn complex systems by parts.
-In those models subsystems meet at ports. Here modules meet at shared species of a hypergraph.
+**Setup and results, media.** In the porous-medium and the heterogeneous phosphorylation benchmarks of Q1, a hidden medium sets the mobility of every step, and all their test sets use media not seen in training. In a further task the medium sets the free energy. A phosphorylation cycle on an 8×8 grid lies in a hidden medium that sets the strength of two interactions site by site. The model does not see the medium. It sees three descriptors per site and three per step. It is trained on a set of media and tested on unseen media, also under a stronger drive, a stronger potential and on a 16×16 grid.
 
-**Reaction network learning.**
-CRNN (Ji and Deng 2021) learns mass-action rate constants from trajectories.
-Thermodynamically constrained versions (Kircher, Döppel and Votsmeier 2024, and Döppel, Bracconi and Maestri 2025) take the equilibrium constants from tabulated free energies.
-Here the equilibrium constants follow from the learned standard potentials and the learned excess free energy.
+| Model | training conditions | stronger drive | stronger, finer potential | 16×16 grid |
+|---|---|---|---|---|
+| **Neural Chart, virial excess free energy** | **5.0e-03** | **3.6e-03** | **0.013** | **5.8e-03** |
+| Neural Chart, MLP excess free energy | 5.6e-03 | 5.2e-03 | 0.073 | 0.034 |
+| Neural Chart, excess free energy without site descriptors | 0.090 | 0.047 | 0.232 | 0.135 |
+| UDE closure | 0.035 | 0.045 | 0.221 | 0.112 |
+| FNO | 0.059 | 0.058 | 0.548 | 0.486 |
+| CRNN (condition features) | 0.078 | 0.102 | 0.150 | 0.142 |
 
-## Scope and limits
+Relative L2 error on unseen media. The full tables are in [results/phosphorylation_medium_interacting/](results/phosphorylation_medium_interacting/main.md).
 
-The following are assumptions of the model. They are given and are not learned.
+![Phosphorylation cycle on heterogeneous media, strong drive](assets/phosphorylation_heterogeneous_strong_drive.gif)
 
-- **The hypergraph is given**, with the stoichiometry of every step. Local detailed balance holds on it. Learning which reactions exist is not part of this release.
-- **Mass-action form** with an excess free energy and a mobility. The rate of each step is linear in its mobility.
-- **Local excess free energy.** $G_\theta$ depends only on the local concentrations. Gradient energy terms (as in Cahn-Hilliard models) and long-range interactions are outside the scope.
+The phosphorylation cycle on heterogeneous media, where the hidden medium sets the mobility of every step, under a stronger drive on an unseen medium.
 
-The family results come from one seed, one family and one form of the mobility law.
-The ground truth is in the model class.
-The CRNN baseline on the family task was evaluated on 4 of the 32 test systems.
+**Interpretation.** The laws are shared across all sites and all steps, as a convolution kernel is shared across positions. A new mesh or a new medium changes where the laws are evaluated and leaves the laws unchanged. This is discretization invariance in the sense used for neural operators (Kovachki et al. 2023). The same sharing identifies the law: on unseen media the recovered field of interaction coefficients has a Pearson r of 0.999 and a slope of 0.99 to 1.01 against the truth. Without the site descriptors the error is 7 to 16 times larger.
 
-One pair of interaction coefficients (E-E) recovers only up to a family-wide constant.
-This residual gauge freedom lets the constant and the shared mobility network trade a uniform shift.
+**Qualification.** The MLP form of the excess free energy loses accuracy on the two test sets where the concentrations exceed the training range. The virial form matches the true functional class on this task.
 
-The entropy production is non-negative with respect to the model's own force.
-Whether the model's force equals the true force depends on whether the learned free energy is correct.
+### Q3. Can a shared module fit new systems without training and identify what one system cannot?
 
-On the medium task, the MLP excess free energy loses accuracy when concentrations exceed the training range.
+A family of 176 phosphorylation cycles on a 4×4 spatial grid shares one mobility law. Each system has six interaction coefficients drawn from two hidden variables (a crowding fraction and an ionic strength) and four kinetic factors that scale its rate constants. In the ground truth, every rate is multiplied by a factor $1/(1+s/K)$ that falls with the total local density. This law is the same in every system and is never given to the model.
 
-Of the 44 cross-condition test sets, the Neural Chart loses on 4.
+A new system provides a short trajectory and its coefficients are solved in 0.12 seconds with no gradient steps. Training a model on the same data of that system alone takes 84 seconds, about 700 times longer. The single-system models were fitted on 8 of the 32 test systems. On these, the rollout error of the shared model is 5.2 to 17.6 times lower than that of the best model trained on one system, the Neural Chart with an MLP free energy, in all 12 cells (4 amounts of data × 3 test sets). The shared model with 25 time steps of one trajectory is also more accurate than every single-system model with 16 trajectories.
+
+| | 25 time steps | 1 trajectory | 4 trajectories | 16 trajectories |
+|---|---|---|---|---|
+| **Shared mobility** | **6.0e-04 / 5.2e-04 / 8.2e-04** | **3.1e-04 / 4.2e-04 / 5.2e-04** | **1.6e-04 / 2.0e-04 / 2.8e-04** | **1.3e-04 / 1.9e-04 / 2.6e-04** |
+| One system, MLP | 7.7e-03 / 7.9e-03 / 0.014 | 3.2e-03 / 4.1e-03 / 6.6e-03 | 1.3e-03 / 1.4e-03 / 3.7e-03 | 8.5e-04 / 1.0e-03 / 3.4e-03 |
+| One system, virial | 0.014 / 0.022 / 0.035 | 0.011 / 0.016 / 0.024 | 2.5e-03 / 5.4e-03 / 5.8e-03 | 2.2e-03 / 3.4e-03 / 3.8e-03 |
+| One system, constant k | 0.077 / 0.068 / 0.162 | 0.025 / 0.025 / 0.057 | 0.023 / 0.024 / 0.059 | 0.026 / 0.021 / 0.062 |
+| One system, CRNN | 0.175 / 0.184 / 0.179 | 0.131 / 0.138 / 0.134 | 0.116 / 0.107 / 0.108 | 0.112 / 0.112 / 0.115 |
+
+Three numbers per cell: training conditions, stronger drive, stronger potential. Relative L2 error at 10 training horizons, median over systems and test trajectories. No sample has negative entropy production or negative concentration. Full tables: [results/phosphorylation_family_mobility/](results/phosphorylation_family_mobility/results.md).
+
+![Interaction coefficients, the learned mobility law, and rollout error](assets/fig_family.png)
+
+Left: recovered versus true interaction coefficients, one system (orange, slope 0.59) and shared law from 25 time steps (blue). Open markers: the coefficient determined up to a family-wide constant. Middle: the learned mobility law. Right: rollout error versus data from the new system.
+
+![Family: a test system under a new discretization and stronger potential](assets/phosphorylation_family_new_system.gif)
+
+A test system from the family. Each model sees only 25 time steps on a 4×4 grid. The rollout is 200 steps on a 16×16 grid under a stronger potential. From left to right: reference, shared mobility (error 2.4e-3), single-system MLP (2.6e-2), single-system virial (2.8e-2), single-system CRNN (0.26). This scene is not in the test set and was chosen before seeing any model output.
+
+The shared model recovers five of the six interaction coefficients at a slope of 1.00 from 16 trajectories. The sixth (E-E) carries the same offset of about $-0.025$ in every system, a remaining gauge freedom in which a constant and the shared mobility network trade a uniform shift. The learned mobility law has slope 0.991 against the truth. The error of the entropy production is 2.0 to 18.0 times lower than that of the best single-system model.
+
+This experiment is the cleanest demonstration that generalization and identifiability improve together. A model trained on one system predicts trajectories accurately, recovers interaction coefficients at a slope of only 0.59, and has large entropy-production error. The shared model improves all three at once. The data of the new system are the same in both cases. What changes is that the mobility law was fixed by the variation across the training systems, which separates it from the free energy.
+
+**When sharing does not help.** The same factorization predicts when there is no gain. When the mobility is constant within each system, the data of one system already determine its coefficients, because a constant cannot absorb a state-dependent part of the free energy. On the same family with a constant mobility in the truth, the closed-form and Gauss-Newton solve on one system alone is the most accurate model in all 12 cells, and sharing brings no accuracy gain. The gain appears where one system cannot separate the free energy from the mobility, and it is absent where one system can. A larger training set alone does not explain the gain on the main family.
+
+**Limitations of this experiment.** Results are from one seed, one family, and one form of the mobility law. The ground truth is in the model class. The CRNN baseline was fitted on 4 test systems and the other single-system models on 8. Whether one system observed under drives in both directions would already be identifiable has not been tested.
+
+### Q4. Can modules be composed?
+
+**Question.** Two modules that share species can be glued into a larger system by taking the union of their hypergraphs. Each module is fitted on its own data. Do the module laws hold in the composite, which neither module saw?
+
+**Setup.** Four cases, fixed before any result ([docs/gluing.md](docs/gluing.md)). A well-mixed phosphorylation cycle is glued to transport on an 8×8 grid, which creates 63 new cycles. Two phosphorylation cycles are glued at a shared species. Two further cases add an interaction between the modules, one in the free energy and one in the kinetics.
+
+**Results.** With no interaction between the modules, the glued chart is as accurate without retraining as a chart fitted on composite data. On reaction and transport the error is 1.6e-6 to 2.1e-6 against 2.5e-6 to 3.0e-6, and on the two cycles 7.1e-7 to 1.1e-6 against 5.0e-7 to 8.3e-7. With an interaction between the modules, the glued chart fails as predicted: the error is 6.0e-3 to 0.050 with a cross term in the free energy and 0.096 to 0.20 with a kinetic one. Refinement on 8 coupled trajectories of 20 steps brings these to 2.4e-3 to 4.3e-3 and to 6.5e-3 to 0.020. The tables are in [docs/benchmarks.md](docs/benchmarks.md#composing-manifolds).
+
+**Interpretation.** Gluing changes the topology and leaves the laws of each module unchanged, so they carry over. What does not carry over is what the data of the modules cannot determine: an interaction between species that were never observed together ([docs/gluing.md](docs/gluing.md), Part 3). The coupled trajectories that make the composite accurate are also the data that identify this interaction. The theory also gives the obstruction for the potentials: its dimension is the number of new cycles that the gluing creates.
+
+**Qualification.** The cases have two modules each, and no recovery of parameters is measured separately. This is the weakest of the four lines of evidence.
+
+### Q5. Does the factorization account for the gains?
+
+To test whether the gains come from the factorization or from the architecture and data alone, we compare against a message-passing network on the same hypergraph that directly outputs per-step forward and reverse rates, without the decomposition into force and mobility.
+
+| | Neural Chart | Message-passing network (no factorization) |
+|---|---|---|
+| Parameters | 5,702 | 150,850 |
+| Training conditions | 6.7e-04 | 1.8e-03 |
+| New conditions (higher concentrations) | 0.011 | 0.265 |
+| Largest fraction of step fluxes against the true force | 0.007% | 52% |
+
+Non-ideal Schlögl benchmark. The network without the factorization has 26 times as many parameters. Under the training conditions its error is 2.7 times larger. Under new conditions it is 24 times larger, and more than half of its step fluxes run against the true force.
+
+The black-box baselines show the same pattern. On porous-medium transport with a drive eight times larger, FNO reaches 1.432, BSMS-GNN 2.482 and GENERIC-FNO 1.456, all above the 0.955 of the persistence baseline. On the MAPK cascade at ATP levels above the training range (3 to 5), FNO reaches 57.5 and BSMS-GNN reaches 1.12 (Neural Chart: 8.6e-3). FNO produces negative density on all 64 porous-medium test trajectories. BSMS-GNN produces negative density on 61 of 64. Neural Chart produces no negative density and no negative entropy production on any benchmark.
+
+| Model | training conditions | temperature ×4 | drive ×8 | trajectories with negative density (of 64) |
+|---|---|---|---|---|
+| Neural Chart | 0.030 | 0.011 | 0.183 | 0 |
+| FNO | 0.422 | 1.083 | 1.432 | 64 |
+| BSMS-GNN | 0.699 | 1.716 | 2.482 | 61 |
+| GENERIC-FNO | 2.136 | 2.353 | 1.456 | 64 |
+| Persistence | 0.839 | 0.856 | 0.955 | 0 |
+
+Relative L2 error on porous-medium transport. Persistence predicts no change. With the drive eight times larger, and with the temperature four times larger, all three black-box baselines are above the persistence baseline. The ablation tables of every benchmark are in [docs/benchmarks.md](docs/benchmarks.md#how-each-part-contributes).
+
+The pattern across all five questions is the same. The factorization separates *how the system is driven* from *what the material is*. The driving part follows known formulas. The learned part is a local material law that does not depend on conditions, geometry, or system identity. When any of these change, the learned part stays in distribution. At the same time, the variation identifies the learned part. When the factorization is removed, generalization and physical consistency degrade together.
+
+The same structure also predicts when there is no gain and where transfer fails. When the mobility is constant within each system, one system's data already determine its coefficients, and sharing across systems brings no accuracy gain (Q3). When a cross-module interaction exists, module data cannot determine it, and composition fails at exactly that component (Q4). A direction the data cannot see and no shift will ever reach is a gauge freedom: it does not affect any prediction (the E-E coefficient in Q3). These three cases follow from the same picture: a shift hurts where it moves the system along a direction that the training data did not determine.
+
+## Conclusion and limitations
+
+Neural Chart factorizes the rate of each step in a reaction or transport network into three modules: the network topology, the thermodynamic driving force, and the mobility. The driving force absorbs all dependence on external conditions through known formulas. The networks learn only the material law. Each type of distribution shift acts on one module. Across four types of shift, the module that is not affected transfers to the new setting, and the module that is affected becomes identifiable from the variation. Out-of-distribution generalization and identifiability improve together, from the same factorization.
+
+The broader point is that an inductive bias which removes physically impossible behaviors, and excludes no system of the class, makes a model more general. The class-level structure constrains the hypothesis class and routes all situation-dependent quantities through known formulas. What is left for the networks to learn is situation-independent and therefore portable. This is the same principle by which convolutional networks gain generality from translation equivariance, applied here to the thermodynamic structure of reaction and transport dynamics. In both cases, the structure is a property of the class of problems (images under translation, dynamics under thermodynamic exchanges), and writing it into the model removes directions that would otherwise consume capacity and produce physically impossible predictions.
+
+The factorization comes from thermodynamics, namely time reversal and local detailed balance, and applies to systems that can be written as steps on a hypergraph exchanging with equilibrated reservoirs. The benchmarks cover transport, reaction-diffusion and signaling networks. Gradient energies as in Cahn-Hilliard models, long-range interactions and inertial dynamics are outside the model class.
+
+**Method limitations.** The hypergraph is given, with the stoichiometry of every step. The model does not discover the reaction mechanism or the network topology from data: these must be known or hypothesized. Local detailed balance and the mass-action rate form are assumptions of the model, given and not learned. The excess free energy is local and depends only on the local concentrations. That the mobility law belongs to the material and does not read the conditions is an assumption. A real material can violate it, for example when the mobility itself depends on temperature, and transfer across that condition is then not guaranteed. Entropy production is non-negative with respect to the model's own force.
+
+**Evaluation limitations.** All benchmarks are simulated. No real experimental data are used. The family results come from one seed, one family, and one form of the mobility law. The ground truth is in the model class: the true dynamics satisfy the assumptions of the model, and the model has enough capacity to represent them. The CRNN baseline on the family task was fitted on 4 test systems. On the medium task the MLP excess free energy loses accuracy where the concentrations exceed the training range. Of the 44 test sets of Q1, a baseline is ahead on 4. The shift across systems has no theorem, and its evidence is one family. Whether one system observed under drives in both directions would already be identifiable has not been tested. The composition cases have two modules each. All numbers come from one seed.
 
 ## Reproduce
 
