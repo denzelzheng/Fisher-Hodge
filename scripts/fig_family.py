@@ -72,7 +72,7 @@ def main():
                          'axes.linewidth': 0.8, 'figure.facecolor': SURFACE, 'axes.facecolor': SURFACE})
     fam = _load('eval_family_g_test_*.json', out)
     single = {k: _load(f'single_{k}_test_c*.json', out) for k in ('chart', 'chart-virial', 'crnn_mass_action')}
-    fig, ax = plt.subplots(1, 3, figsize=(13.2, 4.2), gridspec_kw=dict(wspace=0.32))
+    fig, ax = plt.subplots(1, 3, figsize=(14.2, 4.3), gridspec_kw=dict(wspace=0.3, width_ratios=[1, 1, 1.45]))
 
     # (a) interaction coefficients: single-system fit with 16 trajectories, family with 25 steps of one trajectory
     def coef(rows, context):
@@ -85,13 +85,13 @@ def main():
     ax[0].scatter(t1.ravel(), p1.ravel(), s=26, color=ORANGE, edgecolor=SURFACE, linewidth=0.6, zorder=2,
                   label='one system alone, 16 trajectories')
     ax[0].scatter(t2[:, :5].ravel(), p2[:, :5].ravel(), s=26, color=BLUE, edgecolor=SURFACE, linewidth=0.6, zorder=3,
-                  label='shared mobility law, 25 time steps')
+                  label='shared law, 25 time steps')
     ax[0].scatter(t2[:, 5], p2[:, 5], s=26, facecolor=SURFACE, edgecolor=BLUE, linewidth=1.0, zorder=3,
-                  label='same, the coefficient fixed up to a constant')
+                  label='shared law, E–E (up to a constant)')
     ax[0].set_xlim(lo, hi); ax[0].set_ylim(lo, hi); ax[0].set_aspect('equal')
     ax[0].set_xlabel('true interaction coefficient'); ax[0].set_ylabel('recovered')
     ax[0].set_title('Interaction coefficients of new systems', loc='left', fontsize=11)
-    ax[0].legend(frameon=False, fontsize=8.5, loc='upper left', handletextpad=0.3, borderaxespad=0.2)
+    ax[0].legend(frameon=False, fontsize=8.5, loc='lower right', handletextpad=0.3, borderaxespad=0.3)
 
     # (b) the mobility law
     lm, lt = mobility_points(out, data, a.device)
@@ -103,21 +103,20 @@ def main():
     ax[1].set_xlabel('true log mobility (class mean removed)'); ax[1].set_ylabel('learned')
     ax[1].set_title('The shared mobility law', loc='left', fontsize=11)
     slope = float(np.polyfit(lt, lm, 1)[0])
-    ax[1].text(0.04, 0.93, f'slope {slope:.3f}', transform=ax[1].transAxes, color=MUTED, fontsize=9)
 
     # (c) rollout error against the data from the new system
     x = np.arange(len(CONTEXTS))
-    series = [('shared mobility law', fam, BLUE, 'o'), ('one system alone', single['chart'], ORANGE, 's'),
-              ('one system alone, same model class', single['chart-virial'], AQUA, '^'), ('CRNN', single['crnn_mass_action'], YELLOW, 'D')]
+    series = [('shared mobility law', fam, BLUE, 'o'), ('one system alone, MLP free energy', single['chart'], ORANGE, 's'),
+              ('one system alone, virial free energy', single['chart-virial'], AQUA, '^'), ('CRNN, one system alone', single['crnn_mass_action'], YELLOW, 'D')]
     for name, rows, col, mk in series:
         sys_ = sorted({i for (i, c) in rows if c == '16'})
         y = [_median_error(rows, c, None if rows is fam else sys_) if rows is not fam else _median_error(rows, c, set(range(8))) for c in CONTEXTS]
         ax[2].plot(x, y, color=col, lw=2, marker=mk, ms=6, markeredgecolor=SURFACE, markeredgewidth=1, zorder=3)
         ax[2].text(x[-1] + 0.12, y[-1], name, color=INK, fontsize=8.5, va='center')
     ax[2].set_yscale('log'); ax[2].set_xticks(x)
-    ax[2].set_xticklabels(['25 steps', '1 trajectory', '4', '16'])
-    ax[2].set_xlim(-0.25, len(x) + 1.35)
-    ax[2].set_xlabel('data from the new system'); ax[2].set_ylabel('relative error after 10 training horizons')
+    ax[2].set_xticklabels(['25 steps\nof one', '1', '4', '16'])
+    ax[2].set_xlim(-0.25, len(x) + 1.9)
+    ax[2].set_xlabel('trajectories from the new system', loc='left'); ax[2].set_ylabel('relative error after 10 training horizons')
     ax[2].set_title('Rollout error on new systems', loc='left', fontsize=11)
     ax[2].grid(axis='y', color=GRID, lw=0.6); ax[2].set_axisbelow(True)
     for s_ in ax:
