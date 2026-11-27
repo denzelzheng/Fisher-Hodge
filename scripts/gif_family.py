@@ -45,9 +45,10 @@ def main():
     rng = np.random.default_rng([a.seed, a.system, a.n])
     U, dG, c0 = Mo.sample_trajectory(rng, a.n, a.kind)
     ref = Mo.solve(a.n, par, U, dG, c0, a.steps)                                  # (steps + 1, M)
-    cond = Conditions(Mo.conditions(torch.tensor(U)[None], torch.tensor([dG]))).to(dev)
-    cond = Conditions({k: v.float() if torch.is_tensor(v) and v.is_floating_point() else v for k, v in cond.items()})
-    start = torch.tensor(c0, dtype=torch.float32, device=dev)[None]
+    cond64 = Conditions(Mo.conditions(torch.tensor(U)[None], torch.tensor([dG]))).to(dev)                # float64, as the data
+    cond = Conditions({k: v.float() if torch.is_tensor(v) and v.is_floating_point() else v for k, v in cond64.items()})
+    start64 = torch.tensor(c0, dtype=torch.float64, device=dev)[None]
+    start = start64.float()
     hg = Mo.hg_of(a.n)
 
     rolls, times = {}, {}
@@ -70,7 +71,7 @@ def main():
     m.eval()
     from neuralchart.fit import rollout
     with torch.no_grad():
-        rolls['crnn_mass_action'] = rollout(m, dict(cond), start, a.steps, ctx.dt)[0]
+        rolls['crnn_mass_action'] = rollout(m.double(), dict(cond64), start64, a.steps, ctx.dt)[0]
 
     V, j = a.n * a.n, ['X', 'Xp', 'E'].index(a.species)
     field = lambda R: np.asarray(R, dtype=np.float64).reshape(-1, 3, V)[:, j].reshape(-1, a.n, a.n)
