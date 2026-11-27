@@ -24,10 +24,10 @@ Median over systems and their 4 test trajectories per set (state error of X and 
 | oracle (true B and true mobility law) | 1 | 1.17e-06 | 1.23e-06 | 1.78e-06 | 1.98e-06 | 1.94e-06 | 1.86e-06 | 0 | 0/2016 | 0/96 | 0.837 | 8 |
 | oracle (true B and true mobility law) | 4 | 1.25e-06 | 1.27e-06 | 1.84e-06 | 3.90e-06 | 3.90e-06 | 3.69e-06 | 0 | 0/2016 | 0/96 | 0.868 | 8 |
 | oracle (true B and true mobility law) | 16 | 1.19e-06 | 1.26e-06 | 1.82e-06 | 4.61e-06 | 4.62e-06 | 4.28e-06 | 0 | 0/2016 | 0/96 | 0.858 | 8 |
-| single-system chart | short | 0.0106 | 0.00788 | 0.0152 | 0.195 | 0.187 | 0.232 | 0.0151 | 0/1008 | 0/48 | 1.24e+03 | 4 |
-| single-system chart | 1 | 0.00348 | 0.00406 | 0.00815 | 0.119 | 0.0928 | 0.133 | 0.0103 | 0/1512 | 0/72 | 1.1e+03 | 6 |
-| single-system chart | 4 | 0.00125 | 0.00152 | 0.00371 | 0.0332 | 0.0215 | 0.0346 | 0.00746 | 0/1512 | 0/72 | 1.14e+03 | 6 |
-| single-system chart | 16 | 9.64e-04 | 0.00226 | 0.00336 | 0.0142 | 0.0135 | 0.0172 | 0.00473 | 0/1008 | 0/48 | 896 | 4 |
+| single-system chart | short | 0.00772 | 0.00788 | 0.0144 | 0.16 | 0.126 | 0.204 | 0.017 | 0/2016 | 0/96 | 800 | 8 |
+| single-system chart | 1 | 0.00317 | 0.00406 | 0.00662 | 0.124 | 0.106 | 0.144 | 0.00977 | 0/2016 | 0/96 | 1.1e+03 | 8 |
+| single-system chart | 4 | 0.00126 | 0.00142 | 0.00371 | 0.0338 | 0.0261 | 0.0388 | 0.00716 | 0/2016 | 0/96 | 1.13e+03 | 8 |
+| single-system chart | 16 | 8.45e-04 | 0.001 | 0.00336 | 0.0163 | 0.0153 | 0.0201 | 0.00511 | 0/2016 | 0/96 | 540 | 8 |
 | single-system chart-virial | short | 0.0139 | 0.022 | 0.035 | 0.342 | 0.234 | 0.399 | 0.0593 | 0/2016 | 0/96 | 476 | 8 |
 | single-system chart-virial | 1 | 0.0112 | 0.0159 | 0.024 | 0.297 | 0.12 | 0.269 | 0.0412 | 0/2016 | 0/96 | 672 | 8 |
 | single-system chart-virial | 4 | 0.00248 | 0.0054 | 0.0058 | 0.0776 | 0.0577 | 0.0725 | 0.0271 | 0/2016 | 0/96 | 727 | 8 |
@@ -73,10 +73,10 @@ Virial coefficients against the true χ1 (B_X,Xp) and χ2 (B_Xp,E) over the syst
 | oracle (true B and true mobility law) | 1 | – | – | – | – | – | – | 1 | 1 | 0 | 8 |
 | oracle (true B and true mobility law) | 4 | – | – | – | – | – | – | 1 | 1 | 0 | 8 |
 | oracle (true B and true mobility law) | 16 | – | – | – | – | – | – | 1 | 1 | 0 | 8 |
-| single-system chart | short | – | – | – | – | – | – | 1.08 | 0.964 | 0.443 | 4 |
-| single-system chart | 1 | – | – | – | – | – | – | 1.03 | 0.988 | 0.341 | 6 |
-| single-system chart | 4 | – | – | – | – | – | – | 1 | 0.996 | 0.229 | 6 |
-| single-system chart | 16 | – | – | – | – | – | – | 1.01 | 0.996 | 0.114 | 4 |
+| single-system chart | short | – | – | – | – | – | – | 1.06 | 0.989 | 0.324 | 8 |
+| single-system chart | 1 | – | – | – | – | – | – | 1.03 | 0.988 | 0.341 | 8 |
+| single-system chart | 4 | – | – | – | – | – | – | 1.02 | 0.993 | 0.24 | 8 |
+| single-system chart | 16 | – | – | – | – | – | – | 1.02 | 0.996 | 0.161 | 8 |
 | single-system chart-virial | short | – | – | – | – | – | – | 0.919 | 0.968 | 0.481 | 8 |
 | single-system chart-virial | 1 | – | – | – | – | – | – | 0.966 | 0.947 | 0.439 | 8 |
 | single-system chart-virial | 4 | – | – | – | – | – | – | 0.985 | 0.983 | 0.284 | 8 |
@@ -168,10 +168,10 @@ log k of the model against the log of the true law m_h(c), on the reference stat
 | oracle (true B and true mobility law) | 1 | 1 | 1 | 2.99e-16 | 0.214 | 0.214 | 8 |
 | oracle (true B and true mobility law) | 4 | 1 | 1 | 2.71e-16 | 0.214 | 0.214 | 8 |
 | oracle (true B and true mobility law) | 16 | 1 | 1 | 2.63e-16 | 0.214 | 0.214 | 8 |
-| single-system chart | short | 0.976 | 0.912 | 0.0411 | 0.202 | 0.191 | 4 |
-| single-system chart | 1 | 0.984 | 0.906 | 0.0348 | 0.214 | 0.198 | 6 |
-| single-system chart | 4 | 0.992 | 0.964 | 0.0243 | 0.214 | 0.208 | 6 |
-| single-system chart | 16 | 0.99 | 0.964 | 0.0262 | 0.202 | 0.197 | 4 |
+| single-system chart | short | 0.983 | 0.921 | 0.0399 | 0.214 | 0.203 | 8 |
+| single-system chart | 1 | 0.984 | 0.908 | 0.0353 | 0.214 | 0.198 | 8 |
+| single-system chart | 4 | 0.992 | 0.964 | 0.0243 | 0.214 | 0.208 | 8 |
+| single-system chart | 16 | 0.992 | 0.964 | 0.0259 | 0.214 | 0.207 | 8 |
 | single-system chart-virial | short | 0.946 | 0.817 | 0.0759 | 0.214 | 0.193 | 8 |
 | single-system chart-virial | 1 | 0.913 | 0.862 | 0.0927 | 0.214 | 0.216 | 8 |
 | single-system chart-virial | 4 | 0.967 | 0.938 | 0.0564 | 0.214 | 0.202 | 8 |
