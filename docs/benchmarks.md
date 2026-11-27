@@ -449,3 +449,39 @@ Removing the drive, the material network or variable projection costs more than 
 Removing the excess free energy costs a factor of 18 there and leaves the error at 0.018 at the higher concentrations, where the true excess free energy is strongest.
 Given standard potentials of the internal species change little, and learned chemostat values cost a factor of 2.5.
 The variant without the chart is at 1.8e-3 under the training conditions and at 0.265 at the higher concentrations, with 52 % of its hyperedges against the true force.
+
+## Composing manifolds
+
+The statements are in [gluing.md](gluing.md).
+
+
+Each module is fitted on its own data, and the composite is tested on data neither module saw.
+The design was fixed before any result (`benchmarks/composition/__init__.py`).
+
+**Reaction and transport.** A well-mixed phosphorylation cycle on one site is glued to transport of $X$ and $X_p$ in a potential on an 8×8 grid, which creates 63 new cycles.
+The tests are the sets of the phosphorylation cycle.
+Every species of the transport module is also in the reaction module, so no cross term exists to refine.
+
+| Method | training conditions | stronger drive | stronger, finer potential U | 16×16 grid | affinity error |
+|---|---|---|---|---|---|
+| **Glued chart, no retraining** | 1.9e-06 | 1.6e-06 | 1.8e-06 | 2.1e-06 | 4.5e-16 |
+| Chart fitted on composite data | 2.9e-06 | 2.6e-06 | 2.5e-06 | 3.0e-06 | 0 |
+
+**Two cycles.** Two phosphorylation cycles share $X_p$ as the kinase input of the second and share ATP and ADP. This gluing creates no new cycle.
+The tests are a coupled cascade under the training conditions, under a stronger drive, and from a start at 1.5 times the concentrations.
+
+| Method | training conditions | stronger drive | start × 1.5 |
+|---|---|---|---|
+| **Glued chart, no retraining** | 1.1e-06 | 7.1e-07 | 1.1e-06 |
+| Glued chart, refined on 8 | 4.0e-06 | 1.7e-06 | 6.3e-06 |
+| Chart fitted on composite data | 8.3e-07 | 5.0e-07 | 7.4e-07 |
+
+The affinity error is the mean absolute error of the affinity around the cycles under the training conditions.
+For the Neural Chart it is zero by construction, because the internal potentials cancel around a cycle and the chemostat values are inputs.
+With no composite data the glued chart is as accurate as a chart fitted from scratch on composite data, which needs those data: 1.9e-6 against 2.9e-6 on reaction and transport, and 1.1e-6 against 8.3e-7 on the two cycles.
+The largest spurious affinity is zero to rounding, and the force changes by less than 1e-15.
+
+**With cross terms.** Two further cases were fixed in advance to fail without refinement, and they do.
+With a cross term in $G$ the glued chart reaches 6.0e-3 to 0.050, and with an inhibition of one step by a species of the other module it reaches 0.096 to 0.20.
+Refinement on 8 coupled trajectories of 20 steps brings these errors to 2.4e-3 to 4.3e-3 and to 6.5e-3 to 0.020.
+The tables are in [docs/gluing.md](gluing.md#appendix-cases-with-cross-terms).
