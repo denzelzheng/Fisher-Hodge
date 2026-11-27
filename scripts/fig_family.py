@@ -80,7 +80,7 @@ def main():
         return np.array([r['excess']['B_true'] for r in rs]), np.array([r['excess']['coefficients'] for r in rs])
     t1, p1 = coef(single['chart-virial'], '16')
     t2, p2 = coef(fam, 'short')
-    lo, hi = min(t1.min(), t2.min()) - 0.05, max(t1.max(), t2.max()) + 0.05
+    lo, hi = min(t1.min(), t2.min()) - 0.05, max(t1.max(), t2.max()) + 0.14
     ax[0].plot([lo, hi], [lo, hi], color=MUTED, lw=0.8, zorder=1)
     ax[0].scatter(t1.ravel(), p1.ravel(), s=26, color=ORANGE, edgecolor=SURFACE, linewidth=0.6, zorder=2,
                   label='one system alone, 16 trajectories')
@@ -91,7 +91,7 @@ def main():
     ax[0].set_xlim(lo, hi); ax[0].set_ylim(lo, hi); ax[0].set_aspect('equal')
     ax[0].set_xlabel('true interaction coefficient'); ax[0].set_ylabel('recovered')
     ax[0].set_title('Interaction coefficients of new systems', loc='left', fontsize=11)
-    ax[0].legend(frameon=False, fontsize=8.5, loc='lower right', handletextpad=0.3, borderaxespad=0.3)
+    ax[0].legend(frameon=False, fontsize=8.5, loc='upper left', handletextpad=0.3, borderaxespad=0.3)
 
     # (b) the mobility law
     lm, lt = mobility_points(out, data, a.device)
