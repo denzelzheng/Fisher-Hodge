@@ -1,7 +1,7 @@
 # Third-party code and methods
 
 This repository contains no third-party source code.
-Two baselines are our own implementations of published methods.
+Three baselines are our own implementations of published methods that also have authors' code.
 One baseline needs the authors' code, which you install separately.
 
 ## HelmFluid (external code, installed separately)
@@ -47,6 +47,14 @@ SOFTWARE.
 - Papers: Y. Cao, M. Chai, M. Li, C. Jiang, "Efficient Learning of Mesh-Based Physical Simulation with Bi-Stride Multi-Scale Graph Neural Network", ICML 2023. T. Pfaff, M. Fortunato, A. Sanchez-Gonzalez, P. Battaglia, "Learning Mesh-Based Simulation with Graph Networks", ICLR 2021.
 - `neuralchart/baselines/bsms_gnn.py` implements both from the papers. No code from the authors' repositories was used.
 
+## CoDA (our implementation)
+
+- Paper: M. Kirchmeyer, Y. Yin, J. Donà, N. Baskiotis, A. Rakotomamonjy, P. Gallinari, "Generalizing to New Physical Systems via Context-Informed Dynamics Model", ICML 2022, arXiv:2202.01889.
+- Authors' code: https://github.com/yuan-yin/CoDA.
+- `neuralchart/baselines/coda.py` implements the method from the paper on the FNO backbone of the porous-media benchmark. No code was copied.
+- The regularisation weights ($\lambda_\xi=10^{-4}$, $\lambda_\Omega=10^{-6}$) and the constant learning rate of the adaptation follow the README of the authors' repository. `results/porous_media/NOTES.md` explains why the weights of the paper's appendix were not used.
+
 ## Other baselines
 
 FNO, Flux-GNN, the CRNN variants and the UDE closure are our own implementations of the published ideas (Li et al., "Fourier Neural Operator for Parametric Partial Differential Equations", ICLR 2021; Ji and Deng, "Autonomous Discovery of Unknown Reaction Pathways from Data by Chemical Reaction Neural Network", J. Phys. Chem. A 2021; Rackauckas et al., "Universal Differential Equations for Scientific Machine Learning", 2020).
+The PINN in `neuralchart/baselines/pinn.py` is our own implementation of the method of Raissi, Perdikaris and Karniadakis, "Physics-informed neural networks", J. Comput. Phys. 378, 2019.

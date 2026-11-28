@@ -63,6 +63,7 @@ The baselines are:
 - CRNN with mass action, which is given the same graph and fits free forward and backward rate constants
 - CRNN with the conditions as features
 - BSMS-GNN, FNO, GENERIC-FNO, and HelmFluid on porous media only
+- a PINN and CoDA on porous media only, each with data that the other models do not receive
 - persistence, $u(t)=u(0)$
 
 The physics tables count, for every model with its own edge flux, the steps whose flux runs against the true physical force, $J_hf_h<-10^{-6}(a_h+b_h)|f_h|$, and the samples with $\sigma<0$.
@@ -127,6 +128,59 @@ The local entropy production of the same scene stays non-negative everywhere for
 
 The last animation uses a random point cloud of 256 cells, with the parameters trained on the 16×16 grid.
 More animations are in the [gallery](../results/porous_media/gallery/).
+
+#### A PINN and CoDA with additional data
+
+The PINN and CoDA baselines each receive data that the other models do not have.
+The PINN receives trajectories on the test media at the training conditions (1 or 4 per medium).
+CoDA trains on four additional conditions and adapts on trajectories recorded under the test condition (1, 4 or 16).
+Neural Chart receives the numerical value of the new condition and the local descriptors of the new medium, with no trajectories beyond the original 32.
+
+| Method | data beyond the 32 training trajectories | training conditions | temperature ×0.25 | temperature ×4 | drive ×4 | drive ×8 | unseen low-porosity media | 32×32 grid | trajectories with a negative density (of 64) | parameters |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **Neural Chart** | none | **0.030** | **0.070** | **0.011** | **0.096** | **0.183** | **0.094** | **0.037** | 0 | 6,340 |
+| PINN, 1 trajectory per test medium | 1 trajectory on every test medium, at the training conditions | 0.393 | 0.721 | 0.145 | 0.786 | 0.875 | 0.527 | not run | 33 | 54,017 per trajectory and 10,050 per medium |
+| PINN, 4 trajectories per test medium | 4 trajectories on every test medium, at the training conditions | 0.374 | 0.738 | 0.126 | 0.758 | 0.874 | 0.532 | not run | 29 | 54,017 per trajectory and 10,050 per medium |
+| CoDA, no adaptation | 128 training trajectories under four more conditions | 0.404 | 0.798 | 0.388 | 0.782 | 0.884 | 0.689 | 0.405 | 59 | 911,437 |
+| CoDA, adapted on 1 trajectory | 128 training trajectories under four more conditions, 1 trajectory under the test condition | – | 0.765 | 0.211 | 0.868 | 0.998 | – | – | 64 | 911,437 |
+| CoDA, adapted on 4 trajectories | 128 training trajectories under four more conditions, 4 trajectories under the test condition | – | 0.800 | 0.207 | 0.851 | 0.932 | – | – | 63 | 911,437 |
+| CoDA, adapted on 16 trajectories | 128 training trajectories under four more conditions, 16 trajectories under the test condition | – | 0.795 | 0.226 | 0.853 | 0.932 | – | – | 63 | 911,437 |
+| Persistence (u(t) = u(0)) | none | 0.839 | 0.949 | 0.856 | 0.936 | 0.955 | 0.465 | 0.844 | 0 | 0 |
+
+A "–" means that the test set is at the training conditions, so there is no new condition to adapt to (the context is from (1, 1), and the numbers match the "no adaptation" row).
+The PINN was not run on the 32×32 grid or the point cloud.
+CoDA has an FNO backbone, which needs a grid, so it has no result on the point cloud.
+
+**PINN.**
+The equation of the porous-medium benchmark is known.
+The unknown is the mobility field of each medium, so the PINN identifies the mobility of each test medium separately.
+The identification jointly trains a density network per trajectory and a mobility network per medium, with a data term and the equation residual as the loss.
+The identified mobility network is then frozen, and a forward PINN solves the prediction from the initial condition under the new temperature and drive.
+The identification does not recover the mobility field.
+With 4 trajectories per medium, the Pearson correlation between the identified and the true log mobility on the unseen media is 0.033 (median over the media) and 0.311 over all media together.
+The relative L2 error of the identified mobility is 0.932 to 0.975 over both groups of media and both numbers of trajectories.
+Feeding the identified mobility to the finite-volume solver gives errors close to those of the PINN itself (4 trajectories: training conditions 0.360, drive ×8 0.873, compared to 0.374 and 0.874 for the PINN), so the error comes from the identification step.
+The finite-volume solver with the true mobility gives 0.031 under training conditions and 0.161 at eight times the drive.
+The PINN produces negative density on 6 to 29 of 64 test trajectories depending on the test set (4 trajectories per medium).
+The forward PINN's equation residual does not converge in later time windows: the median ratio of the residual norm to the norm of the time derivative is 0.42 to 1.63 in the windows up to $t=2$ and 1.45 to 5.80 in the last window, where the time derivative itself is small.
+
+**CoDA.**
+CoDA (Kirchmeyer et al. 2022) parametrizes the weights of each environment as a shared component plus a low-rank shift, with a 2-dimensional context vector per environment.
+At test time the shared weights and the decoder are frozen and a new context is fitted on 1, 4 or 16 trajectories recorded under the test condition.
+The backbone is the same FNO architecture as in the main table, trained with rollout loss on five conditions: (T, drive) = (1, 1), (0.5, 1), (2, 1), (1, 0.5), (1, 2).
+The adaptation learning rate and step count (1e-3, 100 steps) were chosen on a held-out training environment (1, 2), where adaptation reduces the error from 0.265 to 0.183.
+Adaptation helps at four times the temperature, where the error drops from 0.388 to 0.207 with 4 trajectories.
+At eight times the drive it does not help: the error is 0.884 without adaptation and 0.932 after adaptation on 16 trajectories.
+At four times the drive the error is 0.782 without adaptation and 0.851 to 0.868 after it.
+At one quarter of the temperature it is 0.798 without adaptation and 0.765 to 0.800 after it.
+Longer adaptation (1,000 steps at learning rate 1e-2) does not improve the results: drive ×8 gives 0.998 to 1.035.
+During this longer adaptation the error on the adaptation trajectories themselves stays at 0.91 to 1.02 at drive ×8 and 0.77 to 0.86 at drive ×4, so the context space learned from the five training conditions does not cover these conditions.
+An FNO trained on the same five conditions with temperature and drive as input features gives 0.394 under training conditions and 2.319 at eight times the drive.
+Giving temperature and drive as input features to CoDA gives 2.595 to 3.127 at eight times the drive.
+The regularization coefficients were set to those in the authors' code repository (λ_ξ = 1e-4, λ_Ω = 1e-6), because the values in Appendix F.2 of the paper (λ_ξ = 1e-3, λ_Ω = 2e-3) shrink every row of the low-rank matrix below 1e-5 and the model degenerates into a single shared FNO.
+
+The full results are in `results/porous_media/few_shot.md`, `few_shot_pinn.md`, `few_shot_mobility.md` and `few_shot_coda.md`.
+The experiments are reproduced by `benchmarks/porous_media/few_shot_pinn.py` and `few_shot_coda.py`, with extra training data generated by `extra_data.py`.
 
 ### Porous media with crowding
 

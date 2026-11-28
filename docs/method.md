@@ -104,10 +104,13 @@ Negative values are allowed and reported as violations.
 | BSMS-GNN | a multi-scale message-passing next-step map (bi-stride pooling) | no |
 | GENERIC-FNO | an energy and an entropy functional with degenerate operators, one step per interval | no |
 | HelmFluid | a Helmholtz-decomposed velocity that warps the field (porous media only) | no |
+| PINN | a density network per trajectory and a mobility network per medium, from the written equation (porous media only) | no |
+| CoDA | an FNO whose weights shift with a context fitted per condition (porous media only) | no |
 | persistence | $u(t)=u(0)$ | no |
 
 The conditions enter the black boxes as input features, z-scored with training statistics.
 FNO, GENERIC-FNO and HelmFluid run on grids only, so they are N/A on the point cloud.
+The PINN and CoDA receive data that the other models do not receive, and [benchmarks.md](benchmarks.md) reports them in a separate table.
 
 ## Hardware and reproducibility
 
